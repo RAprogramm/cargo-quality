@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["cargo", "quality", "formatter", "analyzer", "linter"]
 categories = ["development-tools", "command-line-utilities"]
 exclude = [".github", "target", ".git", "artifacts", "RELEASE_NOTES.md"]
-rust-version = "1.98"
+rust-version = "1.100"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -25,12 +25,14 @@ syn = { version = "3", features = [
 ] }
 quote = "1"
 proc-macro2 = { version = "1", features = ["span-locations"] }
-masterror = "0.31"
+masterror = "0.32"
 ignore = "0.4"
 owo-colors = "4"
 terminal_size = "0.4"
 unicode-width = "0.2"
 console = "0.16"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
 
 [dev-dependencies]
 criterion = "0.8"
