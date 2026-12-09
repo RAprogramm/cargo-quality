@@ -5,6 +5,27 @@
 //!
 //! This module serves as the single source of truth for all default
 //! configuration values used across the CLI, splitter, and other components.
+//!
+//! Package metadata is sourced from Cargo.toml at compile time via `env!`
+//! macros.
+
+/// Package version from Cargo.toml.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Package name from Cargo.toml.
+pub const NAME: &str = env!("CARGO_PKG_NAME");
+
+/// Package description from Cargo.toml.
+pub const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
+
+/// Package authors from Cargo.toml.
+pub const AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
+
+/// Package repository URL from Cargo.toml.
+pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+
+/// Package homepage from Cargo.toml.
+pub const HOMEPAGE: &str = env!("CARGO_PKG_HOMEPAGE");
 
 /// Default maximum lines per module file.
 pub const DEFAULT_MAX_LINES: usize = 1000;
