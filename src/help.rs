@@ -252,6 +252,99 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
             .fg::<Cyan>()
             .italic()
     )?;
+    writeln!(
+        out,
+        "\n  {} {}",
+        "mod-rs".fg::<Green>().bold(),
+        "[PATH]".fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} Find and fix mod.rs files (modern module style)",
+        "→".fg::<Blue>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "OPTIONS:".fg::<Blue>().dimmed(),
+        "--fix".fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "EXAMPLE:".fg::<Blue>().dimmed(),
+        "cargo qual mod-rs src/".fg::<Cyan>().italic()
+    )?;
+    writeln!(
+        out,
+        "             {}",
+        "cargo qual mod-rs src/ --fix".fg::<Cyan>().italic()
+    )?;
+    writeln!(
+        out,
+        "\n  {} {}",
+        "split".fg::<Green>().bold(),
+        "[PATH]".fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} Split large Rust files into submodules",
+        "→".fg::<Blue>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "OPTIONS:".fg::<Blue>().dimmed(),
+        "--dry-run, -d | --recursive, -r | --max-lines <N> | --strategy <STRATEGY> | --pure-lines"
+            .fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "EXAMPLE:".fg::<Blue>().dimmed(),
+        "cargo qual split src/large.rs --dry-run"
+            .fg::<Cyan>()
+            .italic()
+    )?;
+    writeln!(
+        out,
+        "             {}",
+        "cargo qual split src/ --recursive --pure-lines --max-lines 500"
+            .fg::<Cyan>()
+            .italic()
+    )?;
+    writeln!(
+        out,
+        "\n  {} {}",
+        "lines".fg::<Green>().bold(),
+        "[PATH]".fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} Count pure code lines (exclude tests, docs, imports, blanks)",
+        "→".fg::<Blue>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "OPTIONS:".fg::<Blue>().dimmed(),
+        "--include-tests | --include-docs | --include-imports | --include-mods | --include-blanks | --format <text|json>".fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "EXAMPLE:".fg::<Blue>().dimmed(),
+        "cargo qual lines src/analyzers/inline_comments.rs"
+            .fg::<Cyan>()
+            .italic()
+    )?;
+    writeln!(
+        out,
+        "             {}",
+        "cargo qual lines src/ --include-tests --include-docs --format json"
+            .fg::<Cyan>()
+            .italic()
+    )?;
     writeln!(out, "\n{}", "ANALYZERS".fg::<Yellow>().bold())?;
     writeln!(
         out,
