@@ -114,6 +114,7 @@
 pub mod analyzer;
 pub mod analyzers;
 pub mod cli;
+pub mod constants;
 pub mod differ;
 pub mod error;
 pub mod file_utils;

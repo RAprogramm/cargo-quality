@@ -5,9 +5,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::splitter::{
-    classify::ItemClass,
-    graph::{DepGraph, DepKind, ItemId, ItemType}
+use crate::{
+    constants,
+    splitter::{
+        classify::ItemClass,
+        graph::{DepGraph, DepKind, ItemId, ItemType}
+    }
 };
 
 /// A group of items that will become a module file.
@@ -76,12 +79,23 @@ pub struct ClusterConfig {
     pub max_impl_lines: usize
 }
 
+impl ClusterConfig {
+    /// Create a ClusterConfig from a SplitConfig.
+    pub fn from_split_config(config: &crate::splitter::config::SplitConfig) -> Self {
+        Self {
+            strategy:       config.strategy(),
+            max_lines:      config.max_lines,
+            max_impl_lines: config.max_impl_lines
+        }
+    }
+}
+
 impl Default for ClusterConfig {
     fn default() -> Self {
         Self {
             strategy:       Strategy::Hybrid,
-            max_lines:      1000,
-            max_impl_lines: 500
+            max_lines:      constants::DEFAULT_MAX_LINES,
+            max_impl_lines: constants::DEFAULT_MAX_IMPL_LINES
         }
     }
 }

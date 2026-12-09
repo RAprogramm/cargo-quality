@@ -10,6 +10,7 @@ use proc_macro2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    constants,
     error::{IoError, ParseError},
     splitter::cluster::Strategy
 };
@@ -50,17 +51,17 @@ pub struct SplitConfig {
 impl Default for SplitConfig {
     fn default() -> Self {
         Self {
-            max_lines:         1000,
-            max_impl_lines:    500,
-            strategy_str:      "hybrid".to_string(),
-            snake_case:        true,
-            type_suffix:       "_type".to_string(),
-            impl_suffix:       "_impl".to_string(),
-            preserve_comments: true,
-            format:            true,
-            verify:            true,
-            dry_run:           false,
-            use_pure_lines:    false,
+            max_lines:         constants::DEFAULT_MAX_LINES,
+            max_impl_lines:    constants::DEFAULT_MAX_IMPL_LINES,
+            strategy_str:      constants::DEFAULT_STRATEGY.to_string(),
+            snake_case:        constants::DEFAULT_SNAKE_CASE,
+            type_suffix:       constants::DEFAULT_TYPE_SUFFIX.to_string(),
+            impl_suffix:       constants::DEFAULT_IMPL_SUFFIX.to_string(),
+            preserve_comments: constants::DEFAULT_PRESERVE_COMMENTS,
+            format:            constants::DEFAULT_FORMAT,
+            verify:            constants::DEFAULT_VERIFY,
+            dry_run:           constants::DEFAULT_DRY_RUN,
+            use_pure_lines:    constants::DEFAULT_USE_PURE_LINES,
             pure_config:       crate::pure_code::PureCodeConfig::default()
         }
     }

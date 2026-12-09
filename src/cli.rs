@@ -8,6 +8,8 @@
 
 use clap::{Parser, Subcommand};
 
+use crate::constants;
+
 /// Quality analysis and fixes for Rust code.
 ///
 /// Main argument structure containing the subcommand to execute.
@@ -132,23 +134,23 @@ pub enum Command {
         path: String,
 
         /// Maximum lines per module file
-        #[arg(long, default_value = "1000")]
+        #[arg(long, default_value = constants::DEFAULT_MAX_LINES_STR)]
         max_lines: usize,
 
         /// Maximum lines per impl block before splitting
-        #[arg(long, default_value = "500")]
+        #[arg(long, default_value = constants::DEFAULT_MAX_IMPL_LINES_STR)]
         max_impl_lines: usize,
 
         /// Clustering strategy: one-per-file, type-centric, call-graph, hybrid
-        #[arg(long, default_value = "hybrid")]
+        #[arg(long, default_value = constants::DEFAULT_STRATEGY)]
         strategy: String,
 
         /// Use snake_case for module names
-        #[arg(long, default_value = "true")]
+        #[arg(long, default_value = constants::DEFAULT_SNAKE_CASE_STR)]
         snake_case: bool,
 
         /// Run cargo check after split to verify
-        #[arg(long, default_value_t = false)]
+        #[arg(long, default_value = constants::DEFAULT_VERIFY_STR)]
         verify: bool,
 
         /// Dry run - show what would be done without writing
@@ -161,7 +163,7 @@ pub enum Command {
 
         /// Use pure code lines (exclude tests, docs, imports, blanks) for
         /// thresholds
-        #[arg(long, default_value_t = false)]
+        #[arg(long, default_value = constants::DEFAULT_USE_PURE_LINES_STR)]
         pure_lines: bool,
 
         /// Configuration file path

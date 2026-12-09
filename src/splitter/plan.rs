@@ -116,11 +116,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     let graph = build_graph(&file.items)?;
 
     // Cluster items into groups
-    let cluster_config = ClusterConfig {
-        strategy:       config.strategy(),
-        max_lines:      config.max_lines,
-        max_impl_lines: config.max_impl_lines
-    };
+    let cluster_config = ClusterConfig::from_split_config(config);
     let groups = cluster_items(&item_classes, &item_infos, &graph, &cluster_config);
 
     // Convert groups to GroupFile structure with unique stems

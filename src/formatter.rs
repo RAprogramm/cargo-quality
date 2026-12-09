@@ -8,7 +8,7 @@ use std::{
 
 use masterror::AppResult;
 
-use crate::error::IoError;
+use crate::{constants::rustfmt, error::IoError};
 
 /// Base style settings: line width, braces, and trailing commas.
 #[derive(Debug, Clone)]
@@ -72,23 +72,23 @@ impl Default for RustfmtConfig {
     fn default() -> Self {
         Self {
             style:    StyleConfig {
-                trailing_comma:    "Never",
-                brace_style:       "SameLineWhere",
-                max_width:         99,
-                unstable_features: true
+                trailing_comma:    rustfmt::TRAILING_COMMA,
+                brace_style:       rustfmt::BRACE_STYLE,
+                max_width:         rustfmt::MAX_WIDTH,
+                unstable_features: rustfmt::UNSTABLE_FEATURES
             },
             structs:  StructConfig {
-                struct_field_align_threshold: 20,
-                struct_lit_single_line:       false
+                struct_field_align_threshold: rustfmt::STRUCT_FIELD_ALIGN_THRESHOLD,
+                struct_lit_single_line:       rustfmt::STRUCT_LIT_SINGLE_LINE
             },
             comments: CommentsConfig {
-                wrap_comments:               true,
-                format_code_in_doc_comments: true
+                wrap_comments:               rustfmt::WRAP_COMMENTS,
+                format_code_in_doc_comments: rustfmt::FORMAT_CODE_IN_DOC_COMMENTS
             },
             imports:  ImportsConfig {
-                imports_granularity: "Crate",
-                group_imports:       "StdExternalCrate",
-                reorder_imports:     true
+                imports_granularity: rustfmt::IMPORTS_GRANULARITY,
+                group_imports:       rustfmt::GROUP_IMPORTS,
+                reorder_imports:     rustfmt::REORDER_IMPORTS
             }
         }
     }
