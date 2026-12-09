@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["cargo", "quality", "formatter", "analyzer", "linter"]
 categories = ["development-tools", "command-line-utilities"]
 exclude = [".github", "target", ".git", "artifacts", "RELEASE_NOTES.md"]
-rust-version = "1.85"
+rust-version = "1.100"
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
