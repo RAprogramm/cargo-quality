@@ -17,6 +17,9 @@
 //! - **[`differ`]** - Diff generation and visualization
 //! - **[`report`]** - Analysis report generation
 //! - **[`error`]** - Error types for quality operations
+//! - **[`splitter`]** - Automatic splitting of large Rust files into submodules
+//! - **[`pure_code`]** - Pure code line counting (excludes tests, docs,
+//!   imports, blanks)
 //!
 //! # Quick Start
 //!
@@ -110,10 +113,13 @@
 
 pub mod analyzer;
 pub mod analyzers;
+pub mod cli;
 pub mod differ;
 pub mod error;
 pub mod file_utils;
 pub mod fixer;
 pub mod formatter;
 pub mod mod_rs;
+pub mod pure_code;
 pub mod report;
+pub mod splitter;

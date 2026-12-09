@@ -58,6 +58,8 @@ This library provides:
 - **`differ`** - Diff generation and visualization
 - **`report`** - Analysis report generation
 - **`error`** - Error types for quality operations
+- **`splitter`** - Automatic splitting of large Rust files into submodules
+- **`pure_code`** - Pure code line counting (excludes tests, docs, imports, blanks)
 
 ### Quick Start
 
@@ -476,6 +478,89 @@ Display detailed help with examples and usage patterns.
 
 ```bash
 cargo qual help
+```
+
+### split
+
+Split large Rust files into well-organized submodules using AST-based analysis.
+
+```bash
+cargo qual split [PATH] [--dry-run] [--recursive] [--max-lines <N>] [--pure-lines]
+```
+
+Options:
+- `--dry-run, -d` - Show what would be split without writing files
+- `--recursive, -r` - Recursively split all large files in directory
+- `--max-lines <N>` - Maximum lines per module file (default: 1000)
+- `--max-impl-lines <N>` - Maximum lines per impl block before splitting (default: 500)
+- `--strategy <STRATEGY>` - Clustering strategy: `one-per-file`, `type-centric`, `call-graph`, `hybrid` (default: `hybrid`)
+- `--snake-case` - Use snake_case for module names (default: true)
+- `--verify` - Run cargo check after split to verify (default: false)
+- `--pure-lines` - Use pure code lines (excluding tests, docs, imports, blanks) for thresholds
+- `--config <PATH>` - Configuration file path
+
+Examples:
+```bash
+# Dry run on a single file
+cargo qual split src/large_module.rs --dry-run
+
+# Actually split a file
+cargo qual split src/large_module.rs
+
+# Recursively split all large files with pure lines threshold
+cargo qual split src/ --recursive --pure-lines --max-lines 500
+
+# Use custom strategy
+cargo qual split src/lib.rs --strategy call-graph --max-lines 300
+```
+
+**What it does:**
+1. Parses the source file with `syn` (AST, not LSP)
+2. Classifies top-level items (keep `use`, `mod`, macros; move types, functions, impls)
+3. Builds dependency graph (type use, call graph)
+4. Clusters items intelligently (type-centric + call-graph for large impls)
+5. Widens visibility: `private` → `pub(crate)` for moved items
+6. Rewrites paths: `super::` → `super::super::`, `self::` → `super::`
+7. Adds re-exports in parent module to preserve public API
+8. Runs `cargo check` verification with automatic rollback on failure
+
+### lines
+
+Count pure code lines excluding tests, documentation, imports, module declarations, and blank lines.
+
+```bash
+cargo qual lines [PATH] [--include-tests] [--include-docs] [--include-imports] [--include-mods] [--include-blanks] [--format <text|json>]
+```
+
+Options:
+- `--include-tests` - Include test lines in count
+- `--include-docs` - Include documentation comment lines
+- `--include-imports` - Include import statement lines
+- `--include-mods` - Include module declaration lines
+- `--include-blanks` - Include blank lines
+- `--format <text|json>` - Output format (default: text)
+
+Examples:
+```bash
+# Count pure code lines (default exclusions)
+cargo qual lines src/analyzers/inline_comments.rs
+# → 979 total, 364 pure (37.2%), tests=0, docs=198, imports=12, mods=357, blanks=48
+
+# Include everything (total lines)
+cargo qual lines src/ --include-tests --include-docs --include-imports --include-mods --include-blanks
+
+# JSON output for CI integration
+cargo qual lines src/ --format json
+```
+
+**Use case for split thresholds:**
+```bash
+# Check pure lines before splitting
+cargo qual lines src/main.rs
+# src/main.rs: 1213 total, 686 pure (55.7%)
+
+# Then split using pure lines threshold
+cargo qual split src/main.rs --pure-lines --max-lines 500
 ```
 
 <div align="right"><a href="#table-of-contents">Back to top</a></div>

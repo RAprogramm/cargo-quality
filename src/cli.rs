@@ -123,6 +123,81 @@ pub enum Command {
         /// Apply fixes automatically
         #[arg(long)]
         fix: bool
+    },
+
+    /// Split large Rust files into submodules
+    Split {
+        /// Path to analyze (default: current directory)
+        #[arg(default_value = ".")]
+        path: String,
+
+        /// Maximum lines per module file
+        #[arg(long, default_value = "1000")]
+        max_lines: usize,
+
+        /// Maximum lines per impl block before splitting
+        #[arg(long, default_value = "500")]
+        max_impl_lines: usize,
+
+        /// Clustering strategy: one-per-file, type-centric, call-graph, hybrid
+        #[arg(long, default_value = "hybrid")]
+        strategy: String,
+
+        /// Use snake_case for module names
+        #[arg(long, default_value = "true")]
+        snake_case: bool,
+
+        /// Run cargo check after split to verify
+        #[arg(long, default_value_t = false)]
+        verify: bool,
+
+        /// Dry run - show what would be done without writing
+        #[arg(short, long)]
+        dry_run: bool,
+
+        /// Recursively split all large files in directory
+        #[arg(short, long)]
+        recursive: bool,
+
+        /// Use pure code lines (exclude tests, docs, imports, blanks) for
+        /// thresholds
+        #[arg(long, default_value_t = false)]
+        pure_lines: bool,
+
+        /// Configuration file path
+        #[arg(short, long)]
+        config: Option<String>
+    },
+
+    /// Count pure code lines (excluding tests, docs, imports, blanks)
+    Lines {
+        /// Path to analyze (default: current directory)
+        #[arg(default_value = ".")]
+        path: String,
+
+        /// Include documentation lines in count
+        #[arg(long, default_value_t = false)]
+        include_docs: bool,
+
+        /// Include test lines in count
+        #[arg(long, default_value_t = false)]
+        include_tests: bool,
+
+        /// Include import lines in count
+        #[arg(long, default_value_t = false)]
+        include_imports: bool,
+
+        /// Include module declarations in count
+        #[arg(long, default_value_t = false)]
+        include_mods: bool,
+
+        /// Include blank lines in count
+        #[arg(long, default_value_t = false)]
+        include_blanks: bool,
+
+        /// Output format: text, json
+        #[arg(long, default_value = "text")]
+        format: String
     }
 }
 

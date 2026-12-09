@@ -27,30 +27,22 @@ use std::{
     path::PathBuf
 };
 
-use masterror::AppResult;
-
-use crate::{
+use cargo_quality::{
     analyzer::{AnalysisResult, Fix, Issue},
     analyzers::default_analyzers,
     cli::{Command, QualityArgs, Shell},
     differ::{DiffResult, apply_diff, generate_diff, show_full, show_interactive, show_summary},
     error::{IoError, ParseError},
     file_utils::collect_rust_files,
+    fixer, formatter,
     mod_rs::{ModRsResult, find_mod_rs_issues, fix_all_mod_rs},
-    report::{GlobalReport, Report}
+    pure_code::{PureCodeConfig, analyze_pure_code},
+    report::{GlobalReport, Report},
+    splitter::{SplitConfig, dry_run, split_file, split_recursive}
 };
+use masterror::AppResult;
 
-mod analyzer;
-mod analyzers;
-mod cli;
-mod differ;
-mod error;
-mod file_utils;
-mod fixer;
-mod formatter;
 mod help;
-mod mod_rs;
-mod report;
 
 fn main() -> AppResult<()> {
     let args = QualityArgs::parse_args();
@@ -97,7 +89,47 @@ fn main() -> AppResult<()> {
         Command::ModRs {
             path,
             fix
-        } => run_mod_rs(&path, fix)?
+        } => run_mod_rs(&path, fix)?,
+        Command::Split {
+            path,
+            max_lines,
+            max_impl_lines,
+            strategy,
+            snake_case,
+            verify,
+            dry_run,
+            recursive,
+            pure_lines,
+            config
+        } => run_split(
+            &path,
+            max_lines,
+            max_impl_lines,
+            &strategy,
+            snake_case,
+            verify,
+            dry_run,
+            recursive,
+            pure_lines,
+            config.as_deref()
+        )?,
+        Command::Lines {
+            path,
+            include_docs,
+            include_tests,
+            include_imports,
+            include_mods,
+            include_blanks,
+            format
+        } => run_lines(
+            &path,
+            include_docs,
+            include_tests,
+            include_imports,
+            include_mods,
+            include_blanks,
+            &format
+        )?
     }
 
     Ok(())
@@ -639,7 +671,7 @@ fn fix_quality(path: &str, dry_run: bool, analyzer_name: Option<&str>) -> AppRes
                 continue;
             }
 
-            let updated = fixer::apply_suggestions(&content, &suggestions);
+            let updated = fixer::apply_suggestions(&content, &suggestions[..]);
             fs::write(&file_path, updated).map_err(IoError::from)?;
             writeln!(out, "Fixed {} issues in {}", fixed, file_path.display())
                 .map_err(IoError::from)?;
@@ -956,4 +988,236 @@ mod tests {
         let result = run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false);
         assert!(result.is_err());
     }
+}
+
+/// Run the split command.
+fn run_split(
+    path: &str,
+    max_lines: usize,
+    max_impl_lines: usize,
+    strategy: &str,
+    snake_case: bool,
+    verify: bool,
+    dry_run_flag: bool,
+    recursive: bool,
+    pure_lines: bool,
+    config_path: Option<&str>
+) -> AppResult<()> {
+    use std::{
+        io::{self, BufWriter, Write},
+        path::Path
+    };
+
+    let mut config = if let Some(config_path) = config_path {
+        SplitConfig::from_file(&Path::new(config_path).to_path_buf())?
+    } else {
+        SplitConfig::default()
+    };
+
+    // Apply CLI overrides
+    config.max_lines = max_lines;
+    config.max_impl_lines = max_impl_lines;
+    config.strategy_str = strategy.to_string();
+    config.snake_case = snake_case;
+    config.verify = verify;
+    config.dry_run = dry_run_flag;
+    config.use_pure_lines = pure_lines;
+
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+
+    let path_buf = Path::new(path);
+
+    if dry_run_flag {
+        if recursive {
+            writeln!(out, "Dry run: would recursively split files in {}", path)
+                .map_err(IoError::from)?;
+        } else {
+            writeln!(out, "Dry run: would split {}", path).map_err(IoError::from)?;
+        }
+    }
+
+    if recursive {
+        if dry_run_flag {
+            // For dry run recursive, just list files that would be split
+            use ignore::WalkBuilder;
+            for entry in WalkBuilder::new(path_buf)
+                .follow_links(true)
+                .git_ignore(true)
+                .git_global(true)
+                .git_exclude(true)
+                .build()
+                .flatten()
+            {
+                let entry_path = entry.path();
+                if entry.file_type().is_some_and(|ft| ft.is_file())
+                    && entry_path.extension().and_then(|s| s.to_str()) == Some("rs")
+                {
+                    if let Ok(src) = std::fs::read_to_string(entry_path) {
+                        let line_count = if config.use_pure_lines {
+                            match cargo_quality::pure_code::analyze_pure_code(
+                                entry_path,
+                                &config.pure_config
+                            ) {
+                                Ok(stats) => stats.pure_code_lines,
+                                Err(_) => src.lines().count()
+                            }
+                        } else {
+                            src.lines().count()
+                        };
+                        if line_count > config.max_lines {
+                            writeln!(
+                                out,
+                                "Would split {} ({} lines)",
+                                entry_path.display(),
+                                line_count
+                            )
+                            .map_err(IoError::from)?;
+                        }
+                    }
+                }
+            }
+        } else {
+            let results = split_recursive(path_buf, &config)?;
+            writeln!(out, "Split {} files", results.len()).map_err(IoError::from)?;
+            for applied in &results {
+                writeln!(out, "  {}", applied.source_path.display()).map_err(IoError::from)?;
+            }
+        }
+    } else {
+        if dry_run_flag {
+            let plan = dry_run(path_buf, &config)?;
+            writeln!(out, "Would create {} module files:", plan.files.len())
+                .map_err(IoError::from)?;
+            for file in &plan.files {
+                writeln!(
+                    out,
+                    "  {}.rs ({} items)",
+                    file.stem,
+                    file.item_indices.len()
+                )
+                .map_err(IoError::from)?;
+            }
+        } else {
+            let applied = split_file(path_buf, &config)?;
+            writeln!(
+                out,
+                "Split {} into {} modules:",
+                applied.source_path.display(),
+                applied.files.len() - 1
+            )
+            .map_err(IoError::from)?;
+            for file in &applied.files {
+                if file != &applied.source_path {
+                    writeln!(out, "  {}", file.display()).map_err(IoError::from)?;
+                }
+            }
+        }
+    }
+
+    out.flush().map_err(IoError::from)?;
+    Ok(())
+}
+
+/// Run the lines command to count pure code lines.
+fn run_lines(
+    path: &str,
+    include_docs: bool,
+    include_tests: bool,
+    include_imports: bool,
+    include_mods: bool,
+    include_blanks: bool,
+    output_format: &str
+) -> AppResult<()> {
+    use std::{
+        io::{self, BufWriter, Write},
+        path::Path
+    };
+
+    use cargo_quality::file_utils::collect_rust_files;
+
+    let config = PureCodeConfig {
+        exclude_docs:    !include_docs,
+        exclude_tests:   !include_tests,
+        exclude_imports: !include_imports,
+        exclude_mods:    !include_mods,
+        exclude_blanks:  !include_blanks
+    };
+
+    let path_buf = Path::new(path);
+    let files = if path_buf.is_file() {
+        vec![path_buf.to_path_buf()]
+    } else {
+        collect_rust_files(path)?
+    };
+
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+
+    let mut total_pure = 0;
+    let mut total_all = 0;
+
+    for file_path in &files {
+        let stats = analyze_pure_code(file_path, &config)?;
+        total_pure += stats.pure_code_lines;
+        total_all += stats.total_lines;
+
+        if output_format == "json" {
+            writeln!(
+                out,
+                "{{\"file\":\"{}\",\"total\":{},\"pure\":{},\"tests\":{},\"docs\":{},\"imports\":{},\"mods\":{},\"blanks\":{}}}",
+                file_path.display(),
+                stats.total_lines,
+                stats.pure_code_lines,
+                stats.test_lines,
+                stats.doc_lines,
+                stats.import_lines,
+                stats.mod_lines,
+                stats.blank_lines
+            ).map_err(IoError::from)?;
+        } else {
+            writeln!(
+                out,
+                "{}: {} total, {} pure ({:.1}%), tests={}, docs={}, imports={}, mods={}, blanks={}",
+                file_path.display(),
+                stats.total_lines,
+                stats.pure_code_lines,
+                stats.purity_ratio() * 100.0,
+                stats.test_lines,
+                stats.doc_lines,
+                stats.import_lines,
+                stats.mod_lines,
+                stats.blank_lines
+            ).map_err(IoError::from)?;
+        }
+    }
+
+    if files.len() > 1 {
+        if output_format == "json" {
+            writeln!(
+                out,
+                "{{\"summary\":true,\"files\":{},\"total\":{},\"pure\":{}}}",
+                files.len(),
+                total_all,
+                total_pure
+            )
+            .map_err(IoError::from)?;
+        } else {
+            writeln!(
+                out,
+                "\nTotal: {} files, {} lines, {} pure ({:.1}%)",
+                files.len(),
+                total_all,
+                total_pure,
+                if total_all > 0 {
+                    total_pure as f64 / total_all as f64 * 100.0
+                } else {
+                    0.0
+                }
+            )
+            .map_err(IoError::from)?;
+        }
+    }
+
+    Ok(())
 }
