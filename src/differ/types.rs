@@ -155,7 +155,6 @@ mod tests {
                 import: None
             }
         };
-
         assert_eq!(entry.line, 10);
         assert_eq!(entry.analyzer, "test");
     }
@@ -183,7 +182,6 @@ mod tests {
                 import: None
             }
         };
-
         diff.add_entry(entry);
         assert_eq!(diff.total_changes(), 1);
     }
@@ -199,7 +197,6 @@ mod tests {
     fn test_diff_result_add_file() {
         let mut result = DiffResult::new();
         let mut file_diff = FileDiff::new("test.rs".to_string());
-
         let entry = DiffEntry {
             line:       1,
             analyzer:   "test".to_string(),
@@ -213,10 +210,8 @@ mod tests {
                 import: None
             }
         };
-
         file_diff.add_entry(entry);
         result.add_file(file_diff);
-
         assert_eq!(result.total_files(), 1);
         assert_eq!(result.total_changes(), 1);
     }
@@ -226,14 +221,12 @@ mod tests {
         let mut result = DiffResult::new();
         let file_diff = FileDiff::new("test.rs".to_string());
         result.add_file(file_diff);
-
         assert_eq!(result.total_files(), 0);
     }
 
     #[test]
     fn test_diff_result_multiple_files() {
         let mut result = DiffResult::new();
-
         let mut file1 = FileDiff::new("file1.rs".to_string());
         file1.add_entry(DiffEntry {
             line:       1,
@@ -248,7 +241,6 @@ mod tests {
                 import: None
             }
         });
-
         let mut file2 = FileDiff::new("file2.rs".to_string());
         file2.add_entry(DiffEntry {
             line:       1,
@@ -263,10 +255,8 @@ mod tests {
                 import: None
             }
         });
-
         result.add_file(file1);
         result.add_file(file2);
-
         assert_eq!(result.total_files(), 2);
         assert_eq!(result.total_changes(), 2);
     }

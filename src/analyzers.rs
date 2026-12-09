@@ -150,23 +150,19 @@ pub(crate) fn multiline_literal_lines(ast: &File) -> HashSet<usize> {
     struct LitVisitor {
         lines: HashSet<usize>
     }
-
     impl<'ast> Visit<'ast> for LitVisitor {
         fn visit_lit(&mut self, lit: &'ast Lit) {
             let span = lit.span();
             let start = span.start().line;
             let end = span.end().line;
-
             if end > start {
                 for line in (start + 1)..=end {
                     self.lines.insert(line);
                 }
             }
-
             syn::visit::visit_lit(self, lit);
         }
     }
-
     let mut visitor = LitVisitor {
         lines: HashSet::new()
     };
@@ -269,7 +265,6 @@ mod tests {
     fn test_analyzer_names() {
         let analyzers = default_analyzers();
         let names: Vec<&str> = analyzers.iter().map(|a| a.name()).collect();
-
         assert!(names.contains(&"path_import"));
         assert!(names.contains(&"format_args"));
         assert!(names.contains(&"empty_lines"));

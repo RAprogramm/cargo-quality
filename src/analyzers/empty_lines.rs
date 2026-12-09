@@ -16,7 +16,10 @@ use super::{
     line_deletion_range, line_offsets,
     visitor::{FunctionVisitor, ItemCheckers, SourceView}
 };
-use crate::analyzer::{AnalysisResult, Analyzer, Fix, Issue, Suggestion, TextEdit};
+use crate::{
+    analyzer::{AnalysisResult, Analyzer, Fix, Issue, Suggestion, TextEdit},
+    analyzers::multiline_literal_lines
+};
 
 /// Analyzer for detecting empty lines inside functions and methods.
 ///
@@ -63,36 +66,28 @@ impl EmptyLinesAnalyzer {
         excluded: &HashSet<usize>
     ) -> Vec<Issue> {
         let mut issues = Vec::new();
-
         if start_line >= end_line {
             return issues;
         }
-
         for line_num in start_line..end_line {
             if excluded.contains(&line_num) {
                 continue;
             }
-
             let idx = line_num.saturating_sub(1);
-
             let Some(line) = lines.get(idx) else {
                 continue;
             };
-
             if line.trim().is_empty() {
                 let is_first = line_num == start_line;
                 let is_last = line_num == end_line.saturating_sub(1);
-
                 if is_first || is_last {
                     continue;
                 }
-
                 if Self::is_after_opening_brace(lines, idx)
                     || Self::is_before_closing_brace(lines, idx)
                 {
                     continue;
                 }
-
                 issues.push(Issue::new(
                     line_num,
                     1,
@@ -101,7 +96,6 @@ impl EmptyLinesAnalyzer {
                 ));
             }
         }
-
         issues
     }
 
@@ -118,16 +112,13 @@ impl EmptyLinesAnalyzer {
         if idx == 0 {
             return false;
         }
-
         let prev_idx = idx.saturating_sub(1);
-
         if let Some(prev) = lines.get(prev_idx) {
             let trimmed = prev.trim();
             if trimmed.ends_with('{') || trimmed == "{" {
                 return true;
             }
         }
-
         false
     }
 
@@ -142,14 +133,12 @@ impl EmptyLinesAnalyzer {
     #[inline]
     fn is_before_closing_brace(lines: &[&str], idx: usize) -> bool {
         let next_idx = idx + 1;
-
         if let Some(next) = lines.get(next_idx) {
             let trimmed = next.trim();
             if trimmed == "}" || trimmed.starts_with('}') {
                 return true;
             }
         }
-
         false
     }
 
@@ -163,7 +152,6 @@ impl EmptyLinesAnalyzer {
         let span = func.block.span();
         let start_line = span.start().line;
         let end_line = span.end().line;
-
         Self::check_block(start_line, end_line, lines, excluded)
     }
 
@@ -179,17 +167,14 @@ impl EmptyLinesAnalyzer {
         excluded: &HashSet<usize>
     ) -> Vec<Issue> {
         let mut issues = Vec::new();
-
         for item in &impl_block.items {
             if let ImplItem::Fn(method) = item {
                 let span = method.block.span();
                 let start_line = span.start().line;
                 let end_line = span.end().line;
-
                 issues.extend(Self::check_block(start_line, end_line, lines, excluded));
             }
         }
-
         issues
     }
 }
@@ -201,7 +186,7 @@ impl Analyzer for EmptyLinesAnalyzer {
 
     fn analyze(&self, ast: &File, content: &str) -> AppResult<AnalysisResult> {
         let lines: Vec<&str> = content.lines().collect();
-        let excluded = crate::analyzers::multiline_literal_lines(ast);
+        let excluded = multiline_literal_lines(ast);
         let mut visitor = FunctionVisitor {
             issues:   Vec::new(),
             source:   SourceView {
@@ -215,7 +200,6 @@ impl Analyzer for EmptyLinesAnalyzer {
         };
         visitor.visit_file(ast);
         let fixable_count = visitor.issues.len();
-
         Ok(AnalysisResult {
             issues: visitor.issues,
             fixable_count
@@ -256,6 +240,7 @@ impl Default for EmptyLinesAnalyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixer::apply_suggestions;
 
     #[test]
     fn test_analyzer_name() {
@@ -268,7 +253,6 @@ mod tests {
         let analyzer = EmptyLinesAnalyzer::new();
         let content = "fn f() {\n    let s = \"line one\n\nline two\";\n    let _ = s;\n}";
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -282,7 +266,6 @@ mod tests {
     let y = 2;
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -295,7 +278,6 @@ mod tests {
     let y = 2;
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -308,7 +290,6 @@ mod tests {
     let x = 1;
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -321,7 +302,6 @@ mod tests {
 
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -337,7 +317,6 @@ mod tests {
     write(y);
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 2);
     }
@@ -347,7 +326,6 @@ mod tests {
         let analyzer = EmptyLinesAnalyzer::new();
         let content = "fn main() { let x = 1; }";
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -357,7 +335,6 @@ mod tests {
         let analyzer = EmptyLinesAnalyzer::new();
         let content = "fn main() {}";
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -371,7 +348,6 @@ mod tests {
     let y = 2;
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.fixable_count, 1);
         assert_eq!(result.issues.len(), 1);
@@ -383,11 +359,9 @@ mod tests {
         let analyzer = EmptyLinesAnalyzer::new();
         let content = "fn main() {\n    let x = 1;\n\n    let y = 2;\n}";
         let code = syn::parse_str(content).unwrap();
-
         let suggestions = analyzer.suggestions(&code, content).unwrap();
         assert_eq!(suggestions.len(), 1);
-
-        let fixed = crate::fixer::apply_suggestions(content, &suggestions);
+        let fixed = apply_suggestions(content, &suggestions);
         assert_eq!(fixed, "fn main() {\n    let x = 1;\n    let y = 2;\n}");
     }
 
@@ -397,11 +371,9 @@ mod tests {
         let content =
             "fn process() {\n    let x = read();\n\n    let y = transform(x);\n\n    write(y);\n}";
         let code = syn::parse_str(content).unwrap();
-
         let suggestions = analyzer.suggestions(&code, content).unwrap();
         assert_eq!(suggestions.len(), 2);
-
-        let fixed = crate::fixer::apply_suggestions(content, &suggestions);
+        let fixed = apply_suggestions(content, &suggestions);
         assert_eq!(
             fixed,
             "fn process() {\n    let x = read();\n    let y = transform(x);\n    write(y);\n}"
@@ -425,7 +397,6 @@ mod tests {
     }
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 1);
     }
@@ -445,7 +416,6 @@ fn second() {
     let b = 4;
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 2);
     }
@@ -463,7 +433,6 @@ impl Foo {
     }
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 1);
         assert_eq!(result.issues[0].diagnostic.line, 6);
@@ -478,7 +447,6 @@ impl Foo {
     let x = 1;
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -492,7 +460,6 @@ impl Foo {
 
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -507,7 +474,6 @@ impl Foo {
     let y = 2;
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 1);
         assert_eq!(result.issues[0].diagnostic.line, 4);
@@ -535,7 +501,6 @@ impl Foo
     }
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 2);
     }
@@ -555,7 +520,6 @@ impl Foo {
     }
 }"#;
         let code = syn::parse_str(content).unwrap();
-
         let result = analyzer.analyze(&code, content).unwrap();
         assert_eq!(result.issues.len(), 0);
     }

@@ -44,7 +44,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "{}",
         "╚══════════════════════════════════════════════════════════════════╝".fg::<Cyan>()
     )?;
-
     writeln!(out, "\n{}", "COMMANDS".fg::<Yellow>().bold())?;
     writeln!(
         out,
@@ -53,7 +52,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
             .fg::<Yellow>()
             .dimmed()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -93,7 +91,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "             {}",
         "cargo qual check --color src/".fg::<Cyan>().italic()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -122,7 +119,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "             {}",
         "cargo qual fix -a path_import".fg::<Cyan>().italic()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -140,7 +136,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "EXAMPLE:".fg::<Blue>().dimmed(),
         "cargo qual format .".fg::<Cyan>().italic()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -168,7 +163,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "EXAMPLE:".fg::<Blue>().dimmed(),
         "cargo qual fmt".fg::<Cyan>().italic()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -208,7 +202,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "             {}",
         "cargo qual diff --color --summary".fg::<Cyan>().italic()
     )?;
-
     writeln!(out, "\n  {}", "help".fg::<Green>().bold())?;
     writeln!(
         out,
@@ -221,7 +214,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "EXAMPLE:".fg::<Blue>().dimmed(),
         "cargo qual help".fg::<Cyan>().italic()
     )?;
-
     writeln!(out, "\n  {}", "setup".fg::<Green>().bold())?;
     writeln!(
         out,
@@ -240,7 +232,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "EXAMPLE:".fg::<Blue>().dimmed(),
         "cargo qual setup".fg::<Cyan>().italic()
     )?;
-
     writeln!(out, "\n  {}", "completions".fg::<Green>().bold())?;
     writeln!(
         out,
@@ -261,7 +252,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
             .fg::<Cyan>()
             .italic()
     )?;
-
     writeln!(out, "\n{}", "ANALYZERS".fg::<Yellow>().bold())?;
     writeln!(
         out,
@@ -270,7 +260,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
             .fg::<Yellow>()
             .dimmed()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -287,7 +276,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "    {} Suggests importing functions instead",
         "•".fg::<Blue>()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -304,7 +292,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "    {} Suggests using named arguments for clarity",
         "•".fg::<Blue>()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -326,7 +313,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "    {} Shown as summary note in diff output",
         "•".fg::<Blue>()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -353,7 +339,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "    {} Use: cargo qual check -a inline_comments",
         "•".fg::<Blue>()
     )?;
-
     writeln!(out, "\n{}", "WORKFLOW".fg::<Yellow>().bold())?;
     writeln!(
         out,
@@ -362,7 +347,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
             .fg::<Yellow>()
             .dimmed()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -374,7 +358,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "     {}",
         "cargo qual check src/".fg::<Cyan>().italic()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -386,7 +369,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "     {}",
         "cargo qual fix --dry-run".fg::<Cyan>().italic()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -394,7 +376,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "Apply fixes".fg::<Green>()
     )?;
     writeln!(out, "     {}", "cargo qual fix".fg::<Cyan>().italic())?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -402,7 +383,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "Format code".fg::<Green>()
     )?;
     writeln!(out, "     {}", "cargo qual fmt".fg::<Cyan>().italic())?;
-
     writeln!(out, "\n{}", "PROJECT INFO".fg::<Yellow>().bold())?;
     writeln!(
         out,
@@ -411,7 +391,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
             .fg::<Yellow>()
             .dimmed()
     )?;
-
     writeln!(
         out,
         "\n  {} {}",
@@ -433,7 +412,6 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         "Author:".fg::<Blue>(),
         "RAprogramm".fg::<Magenta>()
     )?;
-
     writeln!(
         out,
         "\n{}",

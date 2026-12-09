@@ -3,7 +3,7 @@
 
 //! Configuration for the splitter.
 
-use std::path::PathBuf;
+use std::{fs::read_to_string, path::PathBuf};
 
 use masterror::AppError;
 use proc_macro2;
@@ -81,7 +81,7 @@ impl SplitConfig {
 
     /// Load configuration from a TOML file.
     pub fn from_file(path: &PathBuf) -> Result<Self, AppError> {
-        let content = std::fs::read_to_string(path).map_err(IoError::from)?;
+        let content = read_to_string(path).map_err(IoError::from)?;
         toml::from_str(&content).map_err(|e| {
             ParseError::from(syn::Error::new(
                 proc_macro2::Span::call_site(),
@@ -162,14 +162,20 @@ mod tests {
 
     #[test]
     fn test_strategy_parsing() {
-        let mut config = SplitConfig::default();
-        config.strategy_str = "type-centric".to_string();
+        let config = SplitConfig {
+            strategy_str: "type-centric".to_string(),
+            ..Default::default()
+        };
         assert_eq!(config.strategy(), Strategy::TypeCentric);
-
-        config.strategy_str = "one-per-file".to_string();
+        let config = SplitConfig {
+            strategy_str: "one-per-file".to_string(),
+            ..Default::default()
+        };
         assert_eq!(config.strategy(), Strategy::OnePerFile);
-
-        config.strategy_str = "unknown".to_string();
+        let config = SplitConfig {
+            strategy_str: "unknown".to_string(),
+            ..Default::default()
+        };
         assert_eq!(config.strategy(), Strategy::Hybrid);
     }
 
@@ -186,7 +192,6 @@ mod tests {
         )
         .unwrap();
         file.flush().unwrap();
-
         let config = SplitConfig::from_file(&file.path().to_path_buf()).unwrap();
         assert_eq!(config.max_lines, 500);
         assert_eq!(config.strategy(), Strategy::CallGraph);

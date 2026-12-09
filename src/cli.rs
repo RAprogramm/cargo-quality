@@ -6,6 +6,8 @@
 //! Defines the CLI structure for cargo-quality with support for check, fix,
 //! and format subcommands. Uses clap derive macros for argument parsing.
 
+use std::env::args;
+
 use clap::{Parser, Subcommand};
 
 use crate::constants;
@@ -223,9 +225,12 @@ impl QualityArgs {
     /// # Returns
     ///
     /// Parsed `QualityArgs` with selected subcommand
+    ///
+    /// # Notes
+    ///
+    /// - cargo passes "qual" as first arg when running `cargo qual`
     pub fn parse_args() -> Self {
-        let mut args: Vec<String> = std::env::args().collect();
-        // cargo passes "qual" as first arg when running `cargo qual`
+        let mut args: Vec<String> = args().collect();
         if args.len() > 1 && args[1] == "qual" {
             args.remove(1);
         }

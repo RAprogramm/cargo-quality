@@ -66,20 +66,13 @@ const ESTIMATED_LINES_PER_FILE: usize = 20;
 /// ```
 pub fn render_file_block(file: &FileDiff, color: bool) -> RenderedFile {
     let estimated_capacity = ESTIMATED_LINES_PER_FILE + file.entries.len() * 5;
-
     let mut lines = Vec::with_capacity(estimated_capacity);
     let mut max_width = 0;
-
     render_header(&mut lines, &mut max_width, &file.path, color);
-
     render_imports(&mut lines, &mut max_width, file, color);
-
     render_issues(&mut lines, &mut max_width, file, color);
-
     render_empty_lines_note(&mut lines, max_width, file, color);
-
     render_footer(&mut lines, &mut max_width, color);
-
     RenderedFile {
         lines,
         width: max_width.max(RenderedFile::MIN_WIDTH)
@@ -97,16 +90,13 @@ pub fn render_file_block(file: &FileDiff, color: bool) -> RenderedFile {
 fn render_header(lines: &mut Vec<String>, max_width: &mut usize, path: &str, color: bool) {
     let header = format!("File: {}", path);
     *max_width = (*max_width).max(measure_text_width(&header));
-
     if color {
         lines.push(header.cyan().bold().to_string());
     } else {
         lines.push(header);
     }
-
     let separator = "─".repeat(40);
     *max_width = (*max_width).max(measure_text_width(&separator));
-
     if color {
         lines.push(separator.dimmed().to_string());
     } else {
@@ -128,32 +118,26 @@ fn render_imports(lines: &mut Vec<String>, max_width: &mut usize, file: &FileDif
         .iter()
         .filter_map(|e| e.suggestion.import.as_ref().map(|i| i.statement.as_str()))
         .collect();
-
     if imports.is_empty() {
         return;
     }
-
     let import_header = "Imports";
     *max_width = (*max_width).max(measure_text_width(import_header));
-
     if color {
         lines.push(import_header.dimmed().to_string());
     } else {
         lines.push(import_header.to_string());
     }
-
     let grouped = group_imports(&imports);
     for import in grouped {
         let import_line = format!("+    {}", import);
         *max_width = (*max_width).max(measure_text_width(&import_line));
-
         if color {
             lines.push(import_line.green().to_string());
         } else {
             lines.push(import_line);
         }
     }
-
     lines.push(String::new());
 }
 
@@ -167,17 +151,14 @@ fn render_imports(lines: &mut Vec<String>, max_width: &mut usize, file: &FileDif
 #[inline]
 fn render_issues(lines: &mut Vec<String>, max_width: &mut usize, file: &FileDiff, color: bool) {
     let mut last_analyzer = "";
-
     for entry in &file.entries {
         if entry.analyzer == "empty_lines" {
             continue;
         }
-
         if entry.analyzer != last_analyzer {
             if !last_analyzer.is_empty() {
                 lines.push(String::new());
             }
-
             let analyzer_line = format!(
                 "{} ({} issues)",
                 entry.analyzer,
@@ -186,20 +167,15 @@ fn render_issues(lines: &mut Vec<String>, max_width: &mut usize, file: &FileDiff
                     .filter(|e| e.analyzer == entry.analyzer)
                     .count()
             );
-
             *max_width = (*max_width).max(measure_text_width(&analyzer_line));
-
             if color {
                 lines.push(analyzer_line.green().bold().to_string());
             } else {
                 lines.push(analyzer_line);
             }
-
             lines.push(String::new());
-
             last_analyzer = &entry.analyzer;
         }
-
         render_issue_entry(lines, max_width, entry, color);
     }
 }
@@ -220,31 +196,25 @@ fn render_issue_entry(
 ) {
     let line_header = format!("Line {}", entry.line);
     *max_width = (*max_width).max(measure_text_width(&line_header));
-
     if color {
         lines.push(line_header.cyan().to_string());
     } else {
         lines.push(line_header);
     }
-
     let old_line = format!("-    {}", entry.preview.original);
     *max_width = (*max_width).max(measure_text_width(&old_line));
-
     if color {
         lines.push(old_line.red().to_string());
     } else {
         lines.push(old_line);
     }
-
     let new_line = format!("+    {}", entry.preview.modified);
     *max_width = (*max_width).max(measure_text_width(&new_line));
-
     if color {
         lines.push(new_line.green().to_string());
     } else {
         lines.push(new_line);
     }
-
     lines.push(String::new());
 }
 
@@ -267,13 +237,10 @@ fn render_empty_lines_note(
         .iter()
         .filter(|e| e.analyzer == "empty_lines")
         .collect();
-
     if empty_entries.is_empty() {
         return;
     }
-
     let line_numbers: Vec<String> = empty_entries.iter().map(|e| e.line.to_string()).collect();
-
     let prefix = format!(
         "Note: {} empty {} will be removed from lines: ",
         empty_entries.len(),
@@ -283,13 +250,10 @@ fn render_empty_lines_note(
             "lines"
         }
     );
-
     let mut current_line = prefix.clone();
-
     for (i, num) in line_numbers.iter().enumerate() {
         let separator = if i == 0 { "" } else { ", " };
         let addition = format!("{}{}", separator, num);
-
         if current_line.len() + addition.len() > max_width && i > 0 {
             if color {
                 lines.push(current_line.dimmed().italic().to_string());
@@ -301,7 +265,6 @@ fn render_empty_lines_note(
             current_line.push_str(&addition);
         }
     }
-
     if !current_line.is_empty() {
         if color {
             lines.push(current_line.dimmed().italic().to_string());
@@ -309,7 +272,6 @@ fn render_empty_lines_note(
             lines.push(current_line);
         }
     }
-
     lines.push(String::new());
 }
 
@@ -323,7 +285,6 @@ fn render_empty_lines_note(
 fn render_footer(lines: &mut Vec<String>, max_width: &mut usize, color: bool) {
     let end_separator = "═".repeat(40);
     *max_width = (*max_width).max(measure_text_width(&end_separator));
-
     if color {
         lines.push(end_separator.dimmed().to_string());
     } else {
@@ -343,7 +304,6 @@ mod tests {
     fn test_render_file_block_empty() {
         let file = FileDiff::new("test.rs".to_string());
         let rendered = render_file_block(&file, false);
-
         assert!(!rendered.lines.is_empty());
         assert!(rendered.width >= RenderedFile::MIN_WIDTH);
     }
@@ -364,7 +324,6 @@ mod tests {
                 import: None
             }
         });
-
         let rendered = render_file_block(&file, false);
         assert!(rendered.line_count() > 5);
     }
@@ -388,7 +347,6 @@ mod tests {
                 })
             }
         });
-
         let rendered = render_file_block(&file, false);
         assert!(rendered.lines.iter().any(|l| l.contains("Imports")));
     }
@@ -396,7 +354,6 @@ mod tests {
     #[test]
     fn test_render_file_block_multiple_analyzers() {
         let mut file = FileDiff::new("test.rs".to_string());
-
         file.add_entry(DiffEntry {
             line:       10,
             analyzer:   "analyzer1".to_string(),
@@ -410,7 +367,6 @@ mod tests {
                 import: None
             }
         });
-
         file.add_entry(DiffEntry {
             line:       20,
             analyzer:   "analyzer2".to_string(),
@@ -424,7 +380,6 @@ mod tests {
                 import: None
             }
         });
-
         let rendered = render_file_block(&file, false);
         assert!(rendered.lines.iter().any(|l| l.contains("analyzer1")));
         assert!(rendered.lines.iter().any(|l| l.contains("analyzer2")));
@@ -434,7 +389,6 @@ mod tests {
     fn test_render_respects_capacity() {
         let file = FileDiff::new("test.rs".to_string());
         let rendered = render_file_block(&file, false);
-
         assert!(rendered.lines.capacity() >= ESTIMATED_LINES_PER_FILE);
     }
 }

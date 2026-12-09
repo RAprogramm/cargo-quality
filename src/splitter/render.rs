@@ -42,30 +42,32 @@ fn apply_vis_edits(text: &str, edits: &[crate::splitter::classify::VisEdit]) -> 
 }
 
 /// Build the rewritten parent module content.
+///
+/// # Notes
+///
+/// - Delete moved spans from the original source, working back-to-front.
+/// - Also swallow a single trailing newline left behind by the deletion.
+/// - Collapse 3+ consecutive blank lines that deletions may leave behind.
+/// - Module declarations, sorted for determinism.
+/// - Re-exports, grouped per file in original item order.
 pub fn build_parent(
     src: &str,
     delete_ranges: &mut [(usize, usize)],
     files: &[GroupFile],
     moved: &[MovedItem]
 ) -> String {
-    // Delete moved spans from the original source, working back-to-front.
     let mut body = src.to_string();
     delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
     for &(s, e) in delete_ranges.iter() {
-        // Also swallow a single trailing newline left behind by the deletion.
         let mut e2 = e;
         if e2 < body.len() && body[e2..].starts_with('\n') {
             e2 += 1;
         }
         body.replace_range(s..e2, "");
     }
-    // Collapse 3+ consecutive blank lines that deletions may leave behind.
     let body = collapse_blank_lines(&body);
-
     let mut out = body.trim_end().to_string();
     out.push('\n');
-
-    // Module declarations, sorted for determinism.
     out.push('\n');
     out.push_str("// === cargo-quality: generated submodules ===\n");
     let mut stems: Vec<&str> = files.iter().map(|f| f.stem.as_str()).collect();
@@ -73,8 +75,6 @@ pub fn build_parent(
     for stem in &stems {
         out.push_str(&format!("mod {stem};\n"));
     }
-
-    // Re-exports, grouped per file in original item order.
     let mut any_reexport = false;
     let mut reexport_block = String::new();
     for file in files {
@@ -90,7 +90,6 @@ pub fn build_parent(
         out.push('\n');
         out.push_str(&reexport_block);
     }
-
     out
 }
 
@@ -128,6 +127,10 @@ pub fn collapse_blank_lines(s: &str) -> String {
 
 /// Find the start of leading comments (doc comments and // comments) before an
 /// item.
+///
+/// # Notes
+///
+/// - Check if the line before is a comment
 pub fn leading_comment_start(src: &str, from: usize, item_start: usize) -> usize {
     let mut pos = item_start;
     while pos > from {
@@ -137,7 +140,6 @@ pub fn leading_comment_start(src: &str, from: usize, item_start: usize) -> usize
         }
         match src.as_bytes()[prev] {
             b'\n' => {
-                // Check if the line before is a comment
                 let line_start = find_line_start(src, prev);
                 let line = &src[line_start..prev];
                 let trimmed = line.trim_start();
@@ -215,7 +217,6 @@ mod tests {
             cfg_attrs: vec![]
         };
         assert_eq!(reexport_line("foo", &re), "pub use foo::Foo;");
-
         let re = ReExport {
             vis:       "".into(),
             name:      "Bar".into(),
@@ -248,7 +249,6 @@ mod tests {
                 item_indices: vec![0]
             }]
         };
-
         let child = render_child(&plan, &plan.files[0]);
         assert!(child.contains("#[allow(unused_imports)]"));
         assert!(child.contains("use super::*;"));
@@ -260,7 +260,6 @@ mod tests {
     fn test_unique_stem() {
         let mut reserved = std::collections::BTreeSet::new();
         reserved.insert("foo".into());
-
         assert_eq!(unique_stem("foo", &mut reserved), "foo_2");
         assert_eq!(unique_stem("bar", &mut reserved), "bar");
     }

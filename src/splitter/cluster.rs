@@ -141,18 +141,27 @@ fn cluster_one_per_file(
 }
 
 /// Call graph clustering strategy.
+///
+/// # Notes
+///
+/// - For now, fall back to type-centric clustering A full implementation would
+///   use the call graph to group related functions
 fn cluster_call_graph(
     items: &[ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)],
     graph: &DepGraph,
-    config: &ClusterConfig
+    _config: &ClusterConfig
 ) -> Vec<Group> {
-    // For now, fall back to type-centric clustering
-    // A full implementation would use the call graph to group related functions
     cluster_type_centric(items, item_infos, graph)
 }
 
 /// Type-centric clustering: group struct/enum with their impls.
+///
+/// # Notes
+///
+/// - Attach impls to their type
+/// - No matching type, create impls group
+/// - Free functions/constants: assign by call graph affinity
 fn cluster_type_centric(
     items: &[ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)],
@@ -161,7 +170,6 @@ fn cluster_type_centric(
     let mut groups: HashMap<String, Group> = HashMap::new();
     let mut impl_items = Vec::new();
     let mut free_items = Vec::new();
-
     for (idx, (class, (name, item_type, span, line_count))) in
         items.iter().zip(item_infos.iter()).enumerate()
     {
@@ -205,8 +213,6 @@ fn cluster_type_centric(
             }
         }
     }
-
-    // Attach impls to their type
     for (idx, group_name, name, item_type, span, line_count, class) in impl_items {
         let target = groups.get_mut(&group_name);
         if let Some(g) = target {
@@ -219,7 +225,6 @@ fn cluster_type_centric(
                 line_count
             });
         } else {
-            // No matching type, create impls group
             let group = groups
                 .entry("impls".to_string())
                 .or_insert_with(|| Group::new("impls".to_string()));
@@ -233,8 +238,6 @@ fn cluster_type_centric(
             });
         }
     }
-
-    // Free functions/constants: assign by call graph affinity
     for (idx, group_name, name, item_type, span, line_count, class) in free_items {
         assign_by_call_affinity(
             idx,
@@ -248,22 +251,23 @@ fn cluster_type_centric(
             graph
         );
     }
-
     groups.into_values().collect()
 }
 
 /// Hybrid clustering: type-centric base + call graph splitting for oversized
 /// groups.
+///
+/// # Notes
+///
+/// - Start with type-centric clustering
+/// - Split oversized groups using call graph clustering
 fn cluster_hybrid(
     items: &[ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)],
     graph: &DepGraph,
     config: &ClusterConfig
 ) -> Vec<Group> {
-    // Start with type-centric clustering
-    let mut groups = cluster_type_centric(items, item_infos, graph);
-
-    // Split oversized groups using call graph clustering
+    let groups = cluster_type_centric(items, item_infos, graph);
     let mut result = Vec::new();
     for mut group in groups {
         if group.estimated_lines > config.max_lines {
@@ -273,14 +277,18 @@ fn cluster_hybrid(
             result.push(group);
         }
     }
-
     result
 }
 
 /// Assign free functions/constants to groups by call graph affinity.
+///
+/// # Notes
+///
+/// - Find the group with strongest connection
+/// - Find which group contains this target
 fn assign_by_call_affinity(
     idx: usize,
-    group_name: &str,
+    _group_name: &str,
     name: String,
     item_type: ItemType,
     span: (usize, usize),
@@ -290,14 +298,10 @@ fn assign_by_call_affinity(
     graph: &DepGraph
 ) {
     let id = crate::splitter::graph::ItemId(idx);
-
-    // Find the group with strongest connection
     let mut best_group = None;
     let mut best_score = 0;
-
     for edge in graph.outgoing(id) {
-        if let Some(target_node) = graph.nodes.get(&edge.to) {
-            // Find which group contains this target
+        if graph.nodes.contains_key(&edge.to) {
             for (gname, g) in groups.iter() {
                 if g.items.iter().any(|i| i.id == edge.to) {
                     let score = match edge.kind {
@@ -314,7 +318,6 @@ fn assign_by_call_affinity(
             }
         }
     }
-
     let target_group = best_group.unwrap_or_else(|| "functions".to_string());
     let group = groups
         .entry(target_group.clone())
@@ -330,36 +333,35 @@ fn assign_by_call_affinity(
 }
 
 /// Split an oversized group using call graph clustering.
+///
+/// # Notes
+///
+/// - Build subgraph for this group's items
+/// - Simple clustering: group by connected components in call graph
+/// - Follow outgoing edges
+/// - Convert clusters to groups
+/// - If still too large, split by line count
 fn split_by_call_graph(group: &mut Group, graph: &DepGraph, config: &ClusterConfig) -> Vec<Group> {
-    // Build subgraph for this group's items
     let item_ids: HashSet<ItemId> = group.items.iter().map(|i| i.id).collect();
     let mut subgraph_edges = Vec::new();
-
     for edge in &graph.edges {
         if item_ids.contains(&edge.from) && item_ids.contains(&edge.to) {
             subgraph_edges.push(edge.clone());
         }
     }
-
-    // Simple clustering: group by connected components in call graph
     let mut clusters: Vec<Vec<GroupItem>> = Vec::new();
     let mut assigned = HashSet::new();
-
     for item in &group.items {
         if assigned.contains(&item.id) {
             continue;
         }
-
         let mut cluster = Vec::new();
         let mut stack = vec![item.id];
         assigned.insert(item.id);
-
         while let Some(current) = stack.pop() {
             if let Some(group_item) = group.items.iter().find(|i| i.id == current) {
                 cluster.push(group_item.clone());
             }
-
-            // Follow outgoing edges
             for edge in &subgraph_edges {
                 if edge.from == current && !assigned.contains(&edge.to) {
                     assigned.insert(edge.to);
@@ -367,25 +369,20 @@ fn split_by_call_graph(group: &mut Group, graph: &DepGraph, config: &ClusterConf
                 }
             }
         }
-
         clusters.push(cluster);
     }
-
-    // Convert clusters to groups
     let mut result = Vec::new();
     for (i, cluster) in clusters.into_iter().enumerate() {
         let mut new_group = Group::new(format!("{}_{}", group.name, i));
         for item in cluster {
             new_group.add(item);
         }
-        // If still too large, split by line count
         if new_group.estimated_lines > config.max_lines {
             result.extend(split_by_lines(new_group, config.max_lines));
         } else {
             result.push(new_group);
         }
     }
-
     result
 }
 
@@ -395,7 +392,6 @@ fn split_by_lines(mut group: Group, max_lines: usize) -> Vec<Group> {
     let mut current = Group::new(format!("{}_{}", group.name, 0));
     let mut current_lines = 0;
     let mut part = 0;
-
     for item in group.items.drain(..) {
         if current_lines + item.line_count > max_lines && !current.items.is_empty() {
             result.push(current);
@@ -406,11 +402,9 @@ fn split_by_lines(mut group: Group, max_lines: usize) -> Vec<Group> {
         current_lines += item.line_count;
         current.add(item);
     }
-
     if !current.items.is_empty() {
         result.push(current);
     }
-
     result
 }
 
@@ -419,7 +413,7 @@ mod tests {
     use super::*;
     use crate::splitter::{
         classify::{ItemClass, MoveInfo, ReExport},
-        graph::{DepGraph, ItemId, ItemType}
+        graph::{DepGraph, ItemType}
     };
 
     fn make_class(name: &str) -> ItemClass {

@@ -34,12 +34,10 @@ fn render_analyzer_block(
 ) -> RenderedAnalyzer {
     let mut content_lines = Vec::new();
     let mut max_width = MIN_ANALYZER_WIDTH;
-
     let total_issues: usize = message_map
         .values()
         .map(|files| files.iter().map(|(_, lines)| lines.len()).sum::<usize>())
         .sum();
-
     let header = if color {
         format!(
             "[{}] - {} issues",
@@ -49,25 +47,20 @@ fn render_analyzer_block(
     } else {
         format!("[{}] - {} issues", analyzer_name, total_issues)
     };
-
     max_width = max_width.max(measure_text_width(&header));
     content_lines.push(header);
-
     for (message, file_list) in message_map {
         let msg_line = format!("  {}", message);
         max_width = max_width.max(measure_text_width(&msg_line));
         content_lines.push(msg_line);
         content_lines.push(String::new());
-
         for (file_path, mut file_lines) in file_list.iter().map(|(f, l)| (f, l.clone())) {
             file_lines.sort_unstable();
-
             let file_line = if color {
                 format!("  {} → Lines: ", file_path.blue())
             } else {
                 format!("  {} → Lines: ", file_path)
             };
-
             let lines_str: Vec<String> = file_lines.iter().map(|l| l.to_string()).collect();
             let joined = if color {
                 lines_str
@@ -78,14 +71,11 @@ fn render_analyzer_block(
             } else {
                 lines_str.join(", ")
             };
-
             let plain_joined_len = lines_str.join(", ").len();
-
             if plain_joined_len > 60 {
                 let mut line_chunks = Vec::new();
                 let mut current_line = String::new();
                 let mut current_len = 0;
-
                 for (i, line_num) in lines_str.iter().enumerate() {
                     let separator = if i == 0 { "" } else { ", " };
                     let addition = if color {
@@ -93,9 +83,7 @@ fn render_analyzer_block(
                     } else {
                         format!("{}{}", separator, line_num)
                     };
-
                     let addition_len = separator.len() + line_num.len();
-
                     if current_len + addition_len > 60 && current_len > 0 {
                         line_chunks.push(current_line.clone());
                         current_line = if color {
@@ -109,11 +97,9 @@ fn render_analyzer_block(
                         current_len += addition_len;
                     }
                 }
-
                 if !current_line.is_empty() {
                     line_chunks.push(current_line);
                 }
-
                 for (i, chunk) in line_chunks.iter().enumerate() {
                     let full_line = if i == 0 {
                         format!("{}{}", file_line, chunk)
@@ -129,14 +115,11 @@ fn render_analyzer_block(
                 content_lines.push(full_line);
             }
         }
-
         content_lines.push(String::new());
     }
-
     let final_width = max_width.clamp(MIN_ANALYZER_WIDTH, MAX_ANALYZER_WIDTH);
     let separator = "─".repeat(final_width);
     let footer = "═".repeat(final_width);
-
     let mut lines = Vec::with_capacity(content_lines.len() + 2);
     lines.push(content_lines[0].clone());
     lines.push(if color {
@@ -144,7 +127,6 @@ fn render_analyzer_block(
     } else {
         separator
     });
-
     for line in &content_lines[1..] {
         let line_width = measure_text_width(line);
         if line_width > final_width {
@@ -158,13 +140,11 @@ fn render_analyzer_block(
             lines.push(line.clone());
         }
     }
-
     lines.push(if color {
         footer.dimmed().to_string()
     } else {
         footer
     });
-
     RenderedAnalyzer {
         lines,
         width: final_width
@@ -176,33 +156,27 @@ fn calculate_columns(analyzers: &[RenderedAnalyzer], term_width: usize) -> usize
     if analyzers.is_empty() {
         return 1;
     }
-
     let max_analyzer_width = analyzers
         .iter()
         .map(|a| a.width)
         .max()
         .unwrap_or(MIN_ANALYZER_WIDTH)
         .max(MIN_ANALYZER_WIDTH);
-
     for cols in (1..=analyzers.len()).rev() {
         let total_width = cols * max_analyzer_width + (cols.saturating_sub(1)) * COLUMN_GAP;
-
         if total_width <= term_width {
             return cols;
         }
     }
-
     1
 }
 
 /// Renders analyzers in grid layout.
 fn render_grid(analyzers: &[RenderedAnalyzer], columns: usize) -> String {
     let mut output = String::new();
-
     if analyzers.is_empty() {
         return output;
     }
-
     if columns == 1 {
         for analyzer in analyzers {
             for line in &analyzer.lines {
@@ -213,44 +187,34 @@ fn render_grid(analyzers: &[RenderedAnalyzer], columns: usize) -> String {
         }
         return output;
     }
-
     let col_width = analyzers
         .iter()
         .map(|a| a.width)
         .max()
         .unwrap_or(MIN_ANALYZER_WIDTH);
-
     for chunk in analyzers.chunks(columns) {
         let max_lines = chunk.iter().map(|a| a.lines.len()).max().unwrap_or(0);
-
         for row_idx in 0..max_lines {
             let mut row_output = String::with_capacity(columns * (col_width + COLUMN_GAP));
-
             for (col_idx, analyzer) in chunk.iter().enumerate() {
                 let line = analyzer
                     .lines
                     .get(row_idx)
                     .map(String::as_str)
                     .unwrap_or("");
-
                 let visual_width = measure_text_width(line);
                 let padding = col_width.saturating_sub(visual_width);
-
                 row_output.push_str(line);
                 row_output.push_str(&" ".repeat(padding));
-
                 if col_idx < chunk.len() - 1 {
                     row_output.push_str(&" ".repeat(COLUMN_GAP));
                 }
             }
-
             output.push_str(&row_output);
             output.push('\n');
         }
-
         output.push('\n');
     }
-
     output
 }
 
@@ -315,18 +279,18 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Quality report for: {}", self.file_path)?;
         writeln!(f, "=")?;
-
         for (analyzer_name, result) in &self.results {
             if result.issues.is_empty() {
                 continue;
             }
-
             writeln!(f, "\n[{}]", analyzer_name)?;
             for issue in &result.issues {
                 write!(
                     f,
-                    "  {}:{} - {}",
-                    issue.diagnostic.line, issue.diagnostic.column, issue.diagnostic.message
+                    "  {line}:{column} - {message}",
+                    line = issue.diagnostic.line,
+                    column = issue.diagnostic.column,
+                    message = issue.diagnostic.message
                 )?;
                 if issue.fix.is_available() {
                     if let Some((import, _pattern, _replacement)) = issue.fix.as_import() {
@@ -339,10 +303,8 @@ impl fmt::Display for Report {
                 writeln!(f)?;
             }
         }
-
         writeln!(f, "\nTotal issues: {}", self.total_issues())?;
         writeln!(f, "Fixable: {}", self.total_fixable())?;
-
         Ok(())
     }
 }
@@ -404,7 +366,6 @@ impl<'report> GlobalReportRenderer<'report> {
     /// Display summary only (total issues and fixable count).
     pub fn compact(&self, color: bool) -> String {
         let mut output = String::new();
-
         if color {
             output.push_str(&format!(
                 "{}: {}\n",
@@ -420,7 +381,6 @@ impl<'report> GlobalReportRenderer<'report> {
             output.push_str(&format!("Total issues: {}\n", self.report.total_issues()));
             output.push_str(&format!("Fixable: {}\n", self.report.total_fixable()));
         }
-
         output
     }
 
@@ -428,20 +388,16 @@ impl<'report> GlobalReportRenderer<'report> {
     pub fn analyzer(&self, analyzer_name: &str, color: bool) -> String {
         type FileLines = Vec<(String, Vec<usize>)>;
         type MessageGroups = HashMap<String, FileLines>;
-
         let mut message_map: MessageGroups = HashMap::new();
-
         for report in &self.report.reports {
             for (name, result) in &report.results {
                 if name != analyzer_name || result.issues.is_empty() {
                     continue;
                 }
-
                 for issue in &result.issues {
                     let file_list = message_map
                         .entry(issue.diagnostic.message.clone())
                         .or_default();
-
                     if let Some((_, lines)) =
                         file_list.iter_mut().find(|(f, _)| f == &report.file_path)
                     {
@@ -452,21 +408,16 @@ impl<'report> GlobalReportRenderer<'report> {
                 }
             }
         }
-
         if message_map.is_empty() {
             return String::new();
         }
-
         let rendered = render_analyzer_block(analyzer_name, &message_map, color);
         let mut output = String::new();
-
         for line in &rendered.lines {
             output.push_str(line);
             output.push('\n');
         }
-
         output.push('\n');
-
         if color {
             output.push_str(&format!(
                 "{}: {}\n",
@@ -482,7 +433,6 @@ impl<'report> GlobalReportRenderer<'report> {
             output.push_str(&format!("Total issues: {}\n", self.report.total_issues()));
             output.push_str(&format!("Fixable: {}\n", self.report.total_fixable()));
         }
-
         output
     }
 
@@ -494,22 +444,17 @@ impl<'report> GlobalReportRenderer<'report> {
         type FileLines = Vec<(String, Vec<usize>)>;
         type MessageGroups = HashMap<String, FileLines>;
         type AnalyzerGroups = HashMap<String, MessageGroups>;
-
         let mut analyzer_groups: AnalyzerGroups = HashMap::new();
-
         for report in &self.report.reports {
             for (analyzer_name, result) in &report.results {
                 if result.issues.is_empty() {
                     continue;
                 }
-
                 let message_map = analyzer_groups.entry(analyzer_name.clone()).or_default();
-
                 for issue in &result.issues {
                     let file_list = message_map
                         .entry(issue.diagnostic.message.clone())
                         .or_default();
-
                     if let Some((_, lines)) =
                         file_list.iter_mut().find(|(f, _)| f == &report.file_path)
                     {
@@ -520,10 +465,8 @@ impl<'report> GlobalReportRenderer<'report> {
                 }
             }
         }
-
         let mut analyzer_names: Vec<_> = analyzer_groups.keys().cloned().collect();
         analyzer_names.sort();
-
         let rendered_analyzers: Vec<RenderedAnalyzer> = analyzer_names
             .iter()
             .map(|name| {
@@ -531,15 +474,11 @@ impl<'report> GlobalReportRenderer<'report> {
                 render_analyzer_block(name, message_map, color)
             })
             .collect();
-
         let term_width = terminal_size()
             .map(|(Width(w), _)| w as usize)
             .unwrap_or(170);
-
         let columns = calculate_columns(&rendered_analyzers, term_width);
-
         let mut output = render_grid(&rendered_analyzers, columns);
-
         if color {
             output.push_str(&format!(
                 "\n{}: {}\n",
@@ -555,7 +494,6 @@ impl<'report> GlobalReportRenderer<'report> {
             output.push_str(&format!("\nTotal issues: {}\n", self.report.total_issues()));
             output.push_str(&format!("Fixable: {}\n", self.report.total_fixable()));
         }
-
         output
     }
 }
@@ -585,7 +523,6 @@ mod tests {
             issues:        vec![],
             fixable_count: 0
         };
-
         report.add_result("test_analyzer".to_string(), result);
         assert_eq!(report.results.len(), 1);
     }
@@ -593,14 +530,11 @@ mod tests {
     #[test]
     fn test_report_total_issues() {
         let mut report = Report::new("test.rs".to_string());
-
         let issue = Issue::new(1, 1, "Test".to_string(), crate::analyzer::Fix::None);
-
         let result = AnalysisResult {
             issues:        vec![issue],
             fixable_count: 1
         };
-
         report.add_result("analyzer1".to_string(), result);
         assert_eq!(report.total_issues(), 1);
         assert_eq!(report.total_fixable(), 1);
@@ -609,21 +543,17 @@ mod tests {
     #[test]
     fn test_report_display_with_issues() {
         let mut report = Report::new("test.rs".to_string());
-
         let issue = Issue::new(
             42,
             15,
             "Test issue".to_string(),
             crate::analyzer::Fix::Simple("Fix suggestion".to_string())
         );
-
         let result = AnalysisResult {
             issues:        vec![issue],
             fixable_count: 1
         };
-
         report.add_result("test_analyzer".to_string(), result);
-
         let output = format!("{}", report);
         assert!(output.contains("Quality report for: test.rs"));
         assert!(output.contains("test_analyzer"));
@@ -636,14 +566,11 @@ mod tests {
     #[test]
     fn test_report_display_without_issues() {
         let mut report = Report::new("test.rs".to_string());
-
         let result = AnalysisResult {
             issues:        vec![],
             fixable_count: 0
         };
-
         report.add_result("empty_analyzer".to_string(), result);
-
         let output = format!("{}", report);
         assert!(output.contains("Quality report for: test.rs"));
         assert!(!output.contains("empty_analyzer"));
@@ -654,21 +581,17 @@ mod tests {
     #[test]
     fn test_report_display_issue_without_suggestion() {
         let mut report = Report::new("file.rs".to_string());
-
         let issue = Issue::new(
             10,
             5,
             "Warning message".to_string(),
             crate::analyzer::Fix::None
         );
-
         let result = AnalysisResult {
             issues:        vec![issue],
             fixable_count: 0
         };
-
         report.add_result("warn_analyzer".to_string(), result);
-
         let output = format!("{}", report);
         assert!(output.contains("10:5 - Warning message"));
         assert!(!output.contains("Fix:"));
@@ -677,16 +600,13 @@ mod tests {
     #[test]
     fn test_report_multiple_analyzers() {
         let mut report = Report::new("code.rs".to_string());
-
         let issue1 = Issue::new(
             1,
             1,
             "Issue 1".to_string(),
             crate::analyzer::Fix::Simple("Fix 1".to_string())
         );
-
         let issue2 = Issue::new(2, 2, "Issue 2".to_string(), crate::analyzer::Fix::None);
-
         report.add_result(
             "analyzer1".to_string(),
             AnalysisResult {
@@ -694,7 +614,6 @@ mod tests {
                 fixable_count: 1
             }
         );
-
         report.add_result(
             "analyzer2".to_string(),
             AnalysisResult {
@@ -702,10 +621,8 @@ mod tests {
                 fixable_count: 0
             }
         );
-
         assert_eq!(report.total_issues(), 2);
         assert_eq!(report.total_fixable(), 1);
-
         let output = format!("{}", report);
         assert!(output.contains("analyzer1"));
         assert!(output.contains("analyzer2"));
@@ -715,7 +632,6 @@ mod tests {
     #[test]
     fn test_report_total_fixable() {
         let mut report = Report::new("test.rs".to_string());
-
         report.add_result(
             "analyzer1".to_string(),
             AnalysisResult {
@@ -723,7 +639,6 @@ mod tests {
                 fixable_count: 3
             }
         );
-
         report.add_result(
             "analyzer2".to_string(),
             AnalysisResult {
@@ -731,7 +646,6 @@ mod tests {
                 fixable_count: 2
             }
         );
-
         assert_eq!(report.total_fixable(), 5);
     }
 }

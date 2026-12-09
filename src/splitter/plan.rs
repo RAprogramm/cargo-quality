@@ -7,6 +7,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs::read_dir,
     path::{Path, PathBuf}
 };
 
@@ -14,16 +15,16 @@ use masterror::AppError;
 use syn::spanned::Spanned;
 
 use crate::{
-    error::{IoError, ParseError},
+    error::ParseError,
     splitter::{
-        classify::{AbsVisEdit, ItemClass, MoveInfo, ReExport, VisEdit},
-        cluster::{ClusterConfig, Group, GroupItem, Strategy, cluster_items},
+        classify::{
+            ItemClass, ReExport, VisEdit, classify, extract_test_functions,
+            extract_tests_from_module, is_test_module
+        },
+        cluster::{ClusterConfig, cluster_items},
         config::SplitConfig,
-        graph::{DepGraph, ItemId, build_graph, trait_name, type_base_ident},
-        render::{
-            build_parent, child_path, collapse_blank_lines, leading_comment_start, render_child,
-            unique_stem
-        }
+        graph::{build_graph, type_base_ident},
+        render::{build_parent, leading_comment_start, unique_stem}
     }
 };
 
@@ -74,12 +75,31 @@ fn layout_of(path: &Path) -> Layout {
 }
 
 /// Build the split plan for `path` with the already-read `src`.
+///
+/// # Notes
+///
+/// - Collect all top-level items with their classification
+/// - Build dependency graph
+/// - Cluster items into groups
+/// - Convert groups to GroupFile structure with unique stems
+/// - First, collect all raw items with their group assignments
+/// - We need to map items back to their classification For simplicity, we'll
+///   re-iterate and match by order
+/// - Build a map from item name to group for test assignment
+/// - Handle test modules: extract tests and assign to appropriate groups
+/// - Try to find the group for the tested item
+/// - Add extracted test functions as RawItems
+/// - Find the test module item
+/// - Only add the specific test we're looking for
+/// - Assign final, de-duplicated stems per raw group
+/// - Materialise moved items with final stems
+/// - Group moved item indices by final stem
+/// - Rewrite the parent
 pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitPlan, AppError> {
     let file = syn::parse_file(src).map_err(|e| {
         let parse_err: ParseError = ParseError::from(e);
         AppError::from(parse_err)
     })?;
-
     let layout = layout_of(path);
     let parent_dir = path
         .parent()
@@ -95,37 +115,24 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         }
         Layout::DirOwner => parent_dir.clone()
     };
-
-    // Collect all top-level items with their classification
     let mut item_infos = Vec::new();
     let mut item_classes = Vec::new();
-
-    for (order, item) in file.items.iter().enumerate() {
+    for (_order, item) in file.items.iter().enumerate() {
         let span = item.span().byte_range();
         let (start, end) = (span.start, span.end);
         let line_count = src[start..end].lines().count();
-
         let (name, item_type) = item_info(item);
         item_infos.push((name, item_type, (start, end), line_count));
-
-        let class = crate::splitter::classify::classify(item)?;
+        let class = classify(item)?;
         item_classes.push(class);
     }
-
-    // Build dependency graph
     let graph = build_graph(&file.items)?;
-
-    // Cluster items into groups
     let cluster_config = ClusterConfig::from_split_config(config);
     let groups = cluster_items(&item_classes, &item_infos, &graph, &cluster_config);
-
-    // Convert groups to GroupFile structure with unique stems
     let mut reserved = reserved_names(path, &out_dir, layout, &file);
     let mut files = Vec::new();
     let mut moved = Vec::new();
     let mut delete_ranges = Vec::new();
-
-    // First, collect all raw items with their group assignments
     struct RawItem {
         group:           String,
         leading_comment: String,
@@ -133,36 +140,27 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         vis_edits:       Vec<VisEdit>,
         reexport:        Option<ReExport>,
         order:           usize,
-        delete:          (usize, usize)
+        _delete:         (usize, usize)
     }
-
     let mut raws: Vec<RawItem> = Vec::new();
     let mut consumed_end = 0usize;
-
-    // We need to map items back to their classification
-    // For simplicity, we'll re-iterate and match by order
     let mut group_for_order: HashMap<usize, String> = HashMap::new();
     for group in &groups {
         for item in &group.items {
             group_for_order.insert(item.id.0, group.name.clone());
         }
     }
-
-    // Build a map from item name to group for test assignment
     let mut name_to_group: HashMap<String, String> = HashMap::new();
     for group in &groups {
         for item in &group.items {
             name_to_group.insert(item.name.clone(), group.name.clone());
         }
     }
-
-    // Handle test modules: extract tests and assign to appropriate groups
     let mut test_items: Vec<(usize, String, String)> = Vec::new(); // (order, test_name, group_name)
     for (order, item) in file.items.iter().enumerate() {
-        if crate::splitter::classify::is_test_module(item) {
-            let tests = crate::splitter::classify::extract_tests_from_module(item);
+        if is_test_module(item) {
+            let tests = extract_tests_from_module(item);
             for (test_name, tested_hint) in tests {
-                // Try to find the group for the tested item
                 let group_name = name_to_group
                     .get(&tested_hint)
                     .cloned()
@@ -171,14 +169,12 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             }
         }
     }
-
     for (order, item) in file.items.iter().enumerate() {
         let span = item.span().byte_range();
         let (start, end) = (span.start, span.end);
         let lead_start = leading_comment_start(src, consumed_end, start);
         let end_ext = extend_trailing_comment(src, end);
         consumed_end = end_ext;
-
         let class = &item_classes[order];
         if let ItemClass::Move(info) = class {
             let group_name = group_for_order
@@ -193,7 +189,6 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                 .map(|e| e.clone().to_relative(start))
                 .collect();
             let reexport = info.reexport.clone();
-
             raws.push(RawItem {
                 group: group_name,
                 leading_comment,
@@ -201,23 +196,18 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                 vis_edits,
                 reexport,
                 order,
-                delete: (lead_start, end_ext)
+                _delete: (lead_start, end_ext)
             });
             delete_ranges.push((lead_start, end_ext));
         }
     }
-
-    // Add extracted test functions as RawItems
     for (mod_order, test_name, group_name) in &test_items {
-        // Find the test module item
         if let Some(test_mod_item) = file.items.get(*mod_order) {
-            let tests = crate::splitter::classify::extract_test_functions(test_mod_item, src);
+            let tests = extract_test_functions(test_mod_item, src);
             for (t_name, t_src, _tested_hint) in tests {
                 if t_name == *test_name {
-                    // Only add the specific test we're looking for
                     let leading_comment = String::new();
                     let vis_edits: Vec<VisEdit> = Vec::new();
-
                     raws.push(RawItem {
                         group: group_name.clone(),
                         leading_comment,
@@ -225,14 +215,12 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                         vis_edits,
                         reexport: None,
                         order: *mod_order,
-                        delete: (0, 0) // Don't delete from parent - the whole mod is deleted
+                        _delete: (0, 0) // Don't delete from parent - the whole mod is deleted
                     });
                 }
             }
         }
     }
-
-    // Assign final, de-duplicated stems per raw group
     let mut stem_map: BTreeMap<String, String> = BTreeMap::new();
     let mut seen_order: Vec<String> = Vec::new();
     for r in &raws {
@@ -245,8 +233,6 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         let final_stem = unique_stem(raw_group, &mut reserved);
         stem_map.insert(raw_group.clone(), final_stem);
     }
-
-    // Materialise moved items with final stems
     for r in &raws {
         let group = stem_map[&r.group].clone();
         moved.push(MovedItem {
@@ -258,8 +244,6 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             order: r.order
         });
     }
-
-    // Group moved item indices by final stem
     let mut files_map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (idx, m) in moved.iter().enumerate() {
         files_map.entry(m.group.clone()).or_default().push(idx);
@@ -271,10 +255,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             item_indices
         });
     }
-
-    // Rewrite the parent
     let parent_contents = build_parent(src, &mut delete_ranges, &files, &moved);
-
     Ok(SplitPlan {
         source_path: path.to_path_buf(),
         layout,
@@ -285,6 +266,10 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     })
 }
 
+/// # Notes
+///
+/// - In syn 3.0, trait_ is Option<(Path, Token![for])> where the first element
+///   is the trait path.
 fn item_info(item: &syn::Item) -> (String, crate::splitter::graph::ItemType) {
     use crate::splitter::graph::ItemType;
     match item {
@@ -301,8 +286,6 @@ fn item_info(item: &syn::Item) -> (String, crate::splitter::graph::ItemType) {
                 let name = type_base_ident(&it.self_ty).unwrap_or_else(|| "impl".to_string());
                 (format!("impl_{}", name), ItemType::ImplInherent)
             } else {
-                // In syn 3.0, trait_ is Option<(Path, Token![for])>
-                // where the first element is the trait path.
                 let trait_name = it
                     .trait_
                     .as_ref()
@@ -336,7 +319,7 @@ fn reserved_names(
             _ => {}
         }
     }
-    if let Ok(rd) = std::fs::read_dir(out_dir) {
+    if let Ok(rd) = read_dir(out_dir) {
         for entry in rd.flatten() {
             let p = entry.path();
             if p.extension().and_then(|e| e.to_str()) == Some("rs") {
@@ -373,13 +356,16 @@ fn collect_use_names(tree: &syn::UseTree, set: &mut BTreeSet<String>) {
 }
 
 /// Extend range to include trailing comment on the same line.
+///
+/// # Notes
+///
+/// - Skip to end of line
 fn extend_trailing_comment(src: &str, end: usize) -> usize {
     let mut e = end;
     while e < src.len() {
         match src.as_bytes()[e] {
             b' ' | b'\t' => e += 1,
             b'/' if e + 1 < src.len() && src.as_bytes()[e + 1] == b'/' => {
-                // Skip to end of line
                 while e < src.len() && src.as_bytes()[e] != b'\n' {
                     e += 1;
                 }
@@ -421,10 +407,8 @@ impl Foo {
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(src.as_bytes()).unwrap();
         file.flush().unwrap();
-
         let config = SplitConfig::default();
         let plan = build_plan(file.path(), src, &config).unwrap();
-
         assert!(!plan.files.is_empty());
         assert!(!plan.moved.is_empty());
         assert!(plan.parent_contents.contains("mod "));

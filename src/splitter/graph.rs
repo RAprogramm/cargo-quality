@@ -115,7 +115,6 @@ impl DepGraph {
         let mut on_stack = HashSet::new();
         let mut stack = Vec::new();
         let mut sccs = Vec::new();
-
         fn strongconnect(
             v: ItemId,
             graph: &DepGraph,
@@ -131,7 +130,6 @@ impl DepGraph {
             *index += 1;
             stack.push(v);
             on_stack.insert(v);
-
             for edge in graph.outgoing(v) {
                 let w = edge.to;
                 if !indices.contains_key(&w) {
@@ -141,7 +139,6 @@ impl DepGraph {
                     lowlink.insert(v, lowlink[&v].min(indices[&w]));
                 }
             }
-
             if lowlink[&v] == indices[&v] {
                 let mut scc = Vec::new();
                 loop {
@@ -155,7 +152,6 @@ impl DepGraph {
                 sccs.push(scc);
             }
         }
-
         for &node_id in self.nodes.keys() {
             if !indices.contains_key(&node_id) {
                 strongconnect(
@@ -170,37 +166,40 @@ impl DepGraph {
                 );
             }
         }
-
         sccs
     }
 }
 
 /// Build a dependency graph from a list of items.
+///
+/// # Notes
+///
+/// - First pass: register all nodes
+/// - Second pass: build edges by visiting each item
 pub fn build_graph(items: &[Item]) -> Result<DepGraph, AppError> {
     let mut graph = DepGraph::new();
-
-    // First pass: register all nodes
     for (idx, item) in items.iter().enumerate() {
         let id = ItemId(idx);
         let (name, item_type) = item_info(item);
         let span = item.span().byte_range();
         graph.add_node(id, name, item_type, (span.start, span.end));
     }
-
-    // Second pass: build edges by visiting each item
     for (idx, item) in items.iter().enumerate() {
         let from_id = ItemId(idx);
         let mut visitor = GraphVisitor {
             graph: &mut graph,
-            from_id,
-            current_type: None
+            from_id
         };
         visitor.visit_item(item);
     }
-
     Ok(graph)
 }
 
+/// # Notes
+///
+/// - Extract trait name from the impl's trait_ field or use a fallback. In syn
+///   3.0, trait_ is Option<(Path, Token![for])> where the first element is the
+///   trait path.
 fn item_info(item: &Item) -> (String, ItemType) {
     match item {
         Item::Struct(it) => (it.ident.to_string(), ItemType::Struct),
@@ -216,9 +215,6 @@ fn item_info(item: &Item) -> (String, ItemType) {
                 let name = type_base_ident(&it.self_ty).unwrap_or_else(|| "impl".to_string());
                 (format!("impl_{}", name), ItemType::ImplInherent)
             } else {
-                // Extract trait name from the impl's trait_ field or use a
-                // fallback. In syn 3.0, trait_ is Option<(Path, Token![for])>
-                // where the first element is the trait path.
                 let trait_name = it
                     .trait_
                     .as_ref()
@@ -262,9 +258,8 @@ pub fn trait_name(
 }
 
 struct GraphVisitor<'a> {
-    graph:        &'a mut DepGraph,
-    from_id:      ItemId,
-    current_type: Option<ItemId>
+    graph:   &'a mut DepGraph,
+    from_id: ItemId
 }
 
 impl<'ast> Visit<'ast> for GraphVisitor<'_> {
@@ -310,8 +305,10 @@ impl<'ast> Visit<'ast> for GraphVisitor<'_> {
         visit::visit_type(self, ty);
     }
 
+    /// # Notes
+    ///
+    /// - Track field access via the parent type
     fn visit_field(&mut self, field: &'ast syn::Field) {
-        // Track field access via the parent type
         visit::visit_field(self, field);
     }
 
@@ -347,7 +344,6 @@ mod tests {
         graph.add_node(b, "b".into(), ItemType::Function, (2, 3));
         graph.add_edge(a, b, DepKind::Call);
         graph.add_edge(b, a, DepKind::Call);
-
         let sccs = graph.scc();
         assert_eq!(sccs.len(), 1);
         assert_eq!(sccs[0].len(), 2);
@@ -361,7 +357,6 @@ mod tests {
         graph.add_node(a, "a".into(), ItemType::Function, (0, 1));
         graph.add_node(b, "b".into(), ItemType::Function, (2, 3));
         graph.add_edge(a, b, DepKind::Call);
-
         let sccs = graph.scc();
         assert_eq!(sccs.len(), 2);
     }

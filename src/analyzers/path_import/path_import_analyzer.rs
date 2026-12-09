@@ -44,43 +44,33 @@ impl PathImportAnalyzer {
         if path.segments.len() < 2 {
             return false;
         }
-
         let first_segment = match path.segments.first() {
             Some(seg) => seg,
             None => return false
         };
-
         let first_name = first_segment.ident.to_string();
-
         let first_char = match first_name.chars().next() {
             Some(c) => c,
             None => return false
         };
-
         if first_char.is_uppercase() {
             return false;
         }
-
         let last_segment = match path.segments.last() {
             Some(seg) => seg,
             None => return false
         };
-
         let last_name = last_segment.ident.to_string();
-
         if Self::is_screaming_snake_case(&last_name) {
             return false;
         }
-
         let last_first_char = match last_name.chars().next() {
             Some(c) => c,
             None => return false
         };
-
         if last_first_char.is_uppercase() {
             return false;
         }
-
         if path.segments.len() >= 2 {
             let second_to_last = path.segments.iter().rev().nth(1);
             if let Some(seg) = second_to_last {
@@ -92,7 +82,6 @@ impl PathImportAnalyzer {
                 }
             }
         }
-
         Self::is_extractable_root(&first_name)
     }
 
@@ -138,9 +127,7 @@ impl Analyzer for PathImportAnalyzer {
             issues: Vec::new()
         };
         visitor.visit_file(ast);
-
         let fixable_count = visitor.issues.len();
-
         Ok(AnalysisResult {
             issues: visitor.issues,
             fixable_count
@@ -149,10 +136,8 @@ impl Analyzer for PathImportAnalyzer {
 
     fn suggestions(&self, ast: &File, content: &str) -> AppResult<Vec<Suggestion>> {
         let root = ModuleScope::build(&ast.items, Some(import_insertion_offset(content)));
-
         let mut suggestions = Vec::new();
         root.collect_suggestions(&HashSet::new(), false, &mut suggestions);
-
         Ok(suggestions)
     }
 }

@@ -386,7 +386,6 @@ mod tests {
             "Test issue".to_string(),
             Fix::Simple("Fix suggestion".to_string())
         );
-
         assert_eq!(issue.diagnostic.line, 42);
         assert_eq!(issue.diagnostic.column, 10);
         assert!(issue.fix.is_available());

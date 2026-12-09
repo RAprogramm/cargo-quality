@@ -33,15 +33,12 @@ use crate::{
 pub fn generate_diff(file_path: &str, analyzers: &[Box<dyn Analyzer>]) -> AppResult<FileDiff> {
     let content = fs::read_to_string(file_path).map_err(IoError::from)?;
     let ast = syn::parse_file(&content).map_err(ParseError::from)?;
-
     let mut file_diff = FileDiff::new(file_path.to_string());
-
     for analyzer in analyzers {
         for suggestion in analyzer.suggestions(&ast, &content)? {
             file_diff.add_entry(entry_from_suggestion(analyzer.name(), &content, suggestion));
         }
     }
-
     Ok(file_diff)
 }
 
@@ -62,7 +59,6 @@ pub fn generate_diff(file_path: &str, analyzers: &[Box<dyn Analyzer>]) -> AppRes
 fn entry_from_suggestion(analyzer: &str, content: &str, suggestion: Suggestion) -> DiffEntry {
     let start = suggestion.edit.range.start;
     let end = suggestion.edit.range.end;
-
     let line = content[..start]
         .bytes()
         .filter(|&byte| byte == b'\n')
@@ -72,24 +68,22 @@ fn entry_from_suggestion(analyzer: &str, content: &str, suggestion: Suggestion) 
     let line_end = content[start..]
         .find('\n')
         .map_or(content.len(), |index| start + index);
-
     let original = content[line_start..line_end].to_string();
     let rel_start = start - line_start;
     let rel_end = (end - line_start).min(original.len());
     let modified = format!(
-        "{}{}{}",
-        &original[..rel_start],
-        suggestion.edit.replacement,
-        &original[rel_end..]
+        "{prefix}{replacement}{suffix}",
+        prefix = &original[..rel_start],
+        replacement = suggestion.edit.replacement,
+        suffix = &original[rel_end..]
     );
-
     DiffEntry {
         line,
         analyzer: analyzer.to_string(),
         preview: ChangePreview {
             original,
             modified,
-            description: format!("{} fix", analyzer)
+            description: format!("{analyzer} fix", analyzer = analyzer)
         },
         suggestion
     }
@@ -97,6 +91,8 @@ fn entry_from_suggestion(analyzer: &str, content: &str, suggestion: Suggestion) 
 
 #[cfg(test)]
 mod tests {
+    use std::fs::write;
+
     use tempfile::TempDir;
 
     use super::*;
@@ -106,15 +102,13 @@ mod tests {
     fn test_generate_diff_integration() {
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("test.rs");
-        std::fs::write(
+        write(
             &file_path,
             "fn main() { let x = std::fs::read_to_string(\"f\"); }"
         )
         .unwrap();
-
         let analyzers = default_analyzers();
         let result = generate_diff(file_path.to_str().unwrap(), &analyzers);
-
         assert!(result.is_ok());
     }
 
@@ -122,11 +116,9 @@ mod tests {
     fn test_generate_diff_no_issues() {
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("test.rs");
-        std::fs::write(&file_path, "fn main() {}").unwrap();
-
+        write(&file_path, "fn main() {}").unwrap();
         let analyzers = default_analyzers();
         let result = generate_diff(file_path.to_str().unwrap(), &analyzers);
-
         assert!(result.is_ok());
     }
 
@@ -134,11 +126,9 @@ mod tests {
     fn test_generate_diff_invalid_syntax() {
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("test.rs");
-        std::fs::write(&file_path, "fn main() { invalid syntax +++").unwrap();
-
+        write(&file_path, "fn main() { invalid syntax +++").unwrap();
         let analyzers = default_analyzers();
         let result = generate_diff(file_path.to_str().unwrap(), &analyzers);
-
         assert!(result.is_err());
     }
 
@@ -146,15 +136,13 @@ mod tests {
     fn test_path_import_included_in_diff() {
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("test.rs");
-        std::fs::write(
+        write(
             &file_path,
             "fn main() { let x = std::fs::read_to_string(\"f\"); }"
         )
         .unwrap();
-
         let analyzers = default_analyzers();
         let result = generate_diff(file_path.to_str().unwrap(), &analyzers).unwrap();
-
         assert!(
             result.entries.iter().any(|e| e.analyzer == "path_import"),
             "path_import should be included in diff with suggestions"
@@ -165,15 +153,13 @@ mod tests {
     fn test_format_args_excluded_from_diff_without_suggestion() {
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("test.rs");
-        std::fs::write(
+        write(
             &file_path,
             "fn main() { println!(\"Hello {}\", \"world\"); }"
         )
         .unwrap();
-
         let analyzers = default_analyzers();
         let result = generate_diff(file_path.to_str().unwrap(), &analyzers).unwrap();
-
         for entry in &result.entries {
             assert_ne!(entry.analyzer, "format_args");
         }

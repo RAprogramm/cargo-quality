@@ -35,7 +35,6 @@ impl ModuleScope {
             candidates: Vec::new(),
             children: Vec::new()
         };
-
         for item in items {
             if let Item::Mod(module) = item {
                 scope.symbols.bound.insert(module.ident.to_string());
@@ -47,13 +46,11 @@ impl ModuleScope {
                 }
                 continue;
             }
-
             let mut collector = BodyCollector {
                 scope: &mut scope
             };
             collector.visit_item(item);
         }
-
         scope
     }
 
@@ -68,7 +65,6 @@ impl ModuleScope {
     pub(crate) fn ambiguous_idents(&self) -> HashSet<String> {
         let mut sources: HashMap<&str, &str> = HashMap::new();
         let mut ambiguous = HashSet::new();
-
         for candidate in &self.candidates {
             match sources.get(candidate.ident.as_str()) {
                 Some(path) if *path != candidate.path.as_str() => {
@@ -80,7 +76,6 @@ impl ModuleScope {
                 }
             }
         }
-
         ambiguous
     }
 
@@ -128,15 +123,12 @@ impl ModuleScope {
     ) {
         let foreign_glob = self.symbols.has_foreign_glob
             || (self.symbols.has_super_glob && inherited_foreign_glob);
-
         let mut visible = self.symbols.bound.clone();
         if self.symbols.has_super_glob {
             visible.extend(inherited_bound.iter().cloned());
         }
-
         if !foreign_glob && let Some(offset) = self.insert_offset {
             let ambiguous = self.ambiguous_idents();
-
             for candidate in &self.candidates {
                 if ambiguous.contains(&candidate.ident)
                     || visible.contains(&candidate.ident)
@@ -144,7 +136,6 @@ impl ModuleScope {
                 {
                     continue;
                 }
-
                 suggestions.push(Suggestion {
                     edit:   TextEdit {
                         range:       candidate.range.clone(),
@@ -157,7 +148,6 @@ impl ModuleScope {
                 });
             }
         }
-
         for child in &self.children {
             child.collect_suggestions(&visible, foreign_glob, suggestions);
         }

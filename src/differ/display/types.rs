@@ -77,10 +77,8 @@ mod tests {
             width: 40
         };
         assert_eq!(rendered.line_count(), 0);
-
         rendered.lines.push("line1".to_string());
         assert_eq!(rendered.line_count(), 1);
-
         rendered.lines.push("line2".to_string());
         assert_eq!(rendered.line_count(), 2);
     }
@@ -91,7 +89,6 @@ mod tests {
             lines: vec!["test".to_string()],
             width: 50
         };
-
         let cloned = original.clone();
         assert_eq!(cloned.line_count(), 1);
         assert_eq!(cloned.width, 50);

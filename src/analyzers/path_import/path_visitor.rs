@@ -10,15 +10,12 @@ impl PathVisitor {
         if PathImportAnalyzer::should_extract_to_import(path) {
             let span = path.span();
             let start = span.start();
-
             let path_str = path_to_string(path);
-
             let function_name = path
                 .segments
                 .last()
                 .map(|s| s.ident.to_string())
                 .unwrap_or_default();
-
             self.issues.push(Issue::new(
                 start.line,
                 start.column,

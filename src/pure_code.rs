@@ -12,10 +12,10 @@
 //! - Macro invocations that are test-related
 //! - Attribute-only lines
 
-use std::path::Path;
+use std::{fs::read_to_string, path::Path};
 
 use masterror::AppError;
-use syn::{Attribute, File, Item, Meta, spanned::Spanned, visit::Visit};
+use syn::{Attribute, Item, Meta, spanned::Spanned, visit::Visit};
 
 /// Result of pure code analysis.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,33 +77,38 @@ impl Default for PureCodeConfig {
 }
 
 /// Analyze a Rust file and return pure code statistics.
+///
+/// # Notes
+///
+/// - Track line ranges for each item
+/// - Process top-level items
+/// - Get attributes for this item
+/// - Check attributes for test/docs/config
+/// - Only the doc comment lines, not the item itself
+/// - Find all test functions (including nested in modules)
+/// - Also check for standalone doc comments and blank lines
+/// - Blank lines
+/// - Standalone doc comments (/// or //! not attached to item)
+/// - #[test] and #[cfg(test)] on standalone lines
+/// - Merge overlapping ranges
+/// - Count excluded lines
 pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCodeStats, AppError> {
-    let content = std::fs::read_to_string(path).map_err(crate::error::IoError::from)?;
+    let content = read_to_string(path).map_err(crate::error::IoError::from)?;
     let file = syn::parse_file(&content).map_err(crate::error::ParseError::from)?;
-
     let lines: Vec<&str> = content.lines().collect();
     let mut stats = PureCodeStats {
         total_lines: lines.len(),
         ..Default::default()
     };
-
-    // Track line ranges for each item
     let mut excluded_ranges: Vec<std::ops::Range<usize>> = Vec::new();
-
-    // Process top-level items
     for item in &file.items {
         let span = item.span();
         let start_line = span.start().line.saturating_sub(1); // 0-indexed
         let end_line = span.end().line; // exclusive
-
-        // Get attributes for this item
         let attrs = item_attrs(item);
-
-        // Check attributes for test/docs/config
         let is_test = attrs.iter().any(is_test_attribute);
         let is_doc = attrs.iter().any(is_doc_attribute);
         let is_cfg_test = attrs.iter().any(is_cfg_test_attribute);
-
         match item {
             Item::Use(_) if config.exclude_imports => {
                 excluded_ranges.push(start_line..end_line);
@@ -122,7 +127,6 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
                 stats.test_lines += end_line - start_line;
             }
             _ if is_doc && config.exclude_docs => {
-                // Only the doc comment lines, not the item itself
                 let doc_lines = count_doc_lines(&attrs, start_line, &lines);
                 if doc_lines > 0 {
                     excluded_ranges.push(start_line..start_line + doc_lines);
@@ -132,8 +136,6 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
             _ => {}
         }
     }
-
-    // Find all test functions (including nested in modules)
     if config.exclude_tests {
         let mut test_visitor = TestFunctionVisitor {
             test_ranges: Vec::new()
@@ -148,12 +150,8 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
             }
         }
     }
-
-    // Also check for standalone doc comments and blank lines
     for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
-
-        // Blank lines
         if config.exclude_blanks && trimmed.is_empty() {
             if !is_in_ranges(i, &excluded_ranges) {
                 excluded_ranges.push(i..i + 1);
@@ -161,8 +159,6 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
             }
             continue;
         }
-
-        // Standalone doc comments (/// or //! not attached to item)
         if config.exclude_docs && (trimmed.starts_with("///") || trimmed.starts_with("//!")) {
             if !is_in_ranges(i, &excluded_ranges) {
                 excluded_ranges.push(i..i + 1);
@@ -170,8 +166,6 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
             }
             continue;
         }
-
-        // #[test] and #[cfg(test)] on standalone lines
         if config.exclude_tests
             && (trimmed.starts_with("#[test]") || trimmed.starts_with("#[cfg(test)]"))
         {
@@ -182,8 +176,6 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
             continue;
         }
     }
-
-    // Merge overlapping ranges
     excluded_ranges.sort_by_key(|r| r.start);
     let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
     for range in excluded_ranges {
@@ -197,10 +189,7 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
             merged.push(range);
         }
     }
-
-    // Count excluded lines
     let excluded_total: usize = merged.iter().map(|r| r.end - r.start).sum();
-
     stats.pure_code_lines = stats.total_lines.saturating_sub(excluded_total);
     stats.other_lines = stats.total_lines.saturating_sub(
         stats.pure_code_lines
@@ -210,7 +199,6 @@ pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCod
             + stats.mod_lines
             + stats.blank_lines
     );
-
     Ok(stats)
 }
 
@@ -275,7 +263,12 @@ fn item_attrs(item: &Item) -> &[Attribute] {
 }
 
 /// Count doc comment lines preceding an item
-fn count_doc_lines(attrs: &[Attribute], item_start: usize, lines: &[&str]) -> usize {
+///
+/// # Notes
+///
+/// - Skip blank lines between docs and item
+/// - Skip other attributes
+fn count_doc_lines(_attrs: &[Attribute], item_start: usize, lines: &[&str]) -> usize {
     let mut count = 0;
     let mut i = item_start;
     while i > 0 {
@@ -284,10 +277,8 @@ fn count_doc_lines(attrs: &[Attribute], item_start: usize, lines: &[&str]) -> us
             count += 1;
             i -= 1;
         } else if trimmed.is_empty() {
-            // Skip blank lines between docs and item
             i -= 1;
         } else if trimmed.starts_with("#[") {
-            // Skip other attributes
             i -= 1;
         } else {
             break;
@@ -301,20 +292,21 @@ fn is_in_ranges(line: usize, ranges: &[std::ops::Range<usize>]) -> bool {
 }
 
 /// Convenience function: count pure code lines from string content
+///
+/// # Notes
+///
+/// - Same logic as analyze_pure_code but without file I/O ... (simplified for
+///   now)
 pub fn count_pure_code_lines(
     content: &str,
-    config: &PureCodeConfig
+    _config: &PureCodeConfig
 ) -> Result<PureCodeStats, AppError> {
-    let file = syn::parse_file(content).map_err(crate::error::ParseError::from)?;
+    let _file = syn::parse_file(content).map_err(crate::error::ParseError::from)?;
     let lines: Vec<&str> = content.lines().collect();
-    let mut stats = PureCodeStats {
+    let stats = PureCodeStats {
         total_lines: lines.len(),
         ..Default::default()
     };
-
-    // Same logic as analyze_pure_code but without file I/O
-    // ... (simplified for now)
-
     Ok(stats)
 }
 
@@ -326,16 +318,16 @@ mod tests {
 
     use super::*;
 
+    /// # Notes
+    ///
+    /// - 14 lines total (no leading/trailing empty lines)
     #[test]
     fn test_pure_code_simple() {
         let code = "use std::collections::HashMap;\n\n/// Documentation for foo\npub fn foo() -> i32 {\n    42\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_foo() {\n        assert_eq!(foo(), 42);\n    }\n}\n";
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(code.as_bytes()).unwrap();
         file.flush().unwrap();
-
         let stats = analyze_pure_code(file.path(), &PureCodeConfig::default()).unwrap();
-
-        // 14 lines total (no leading/trailing empty lines)
         assert_eq!(stats.total_lines, 14);
         assert!(stats.pure_code_lines > 0);
         assert!(stats.test_lines > 0);
@@ -357,7 +349,6 @@ fn bar() -> i32 {
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(code.as_bytes()).unwrap();
         file.flush().unwrap();
-
         let config = PureCodeConfig {
             exclude_docs:    false,
             exclude_tests:   false,
@@ -366,7 +357,6 @@ fn bar() -> i32 {
             exclude_blanks:  false
         };
         let stats = analyze_pure_code(file.path(), &config).unwrap();
-
         assert_eq!(stats.pure_code_lines, stats.total_lines);
     }
 }

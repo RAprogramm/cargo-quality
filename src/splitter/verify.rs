@@ -5,16 +5,14 @@
 //! check`.
 
 use std::{
+    fs::{create_dir_all, read_to_string, remove_dir, remove_file, write},
     path::{Path, PathBuf},
     process::Command
 };
 
 use masterror::AppError;
 
-use crate::{
-    error::IoError,
-    splitter::{plan::SplitPlan, render::child_path}
-};
+use crate::splitter::{plan::SplitPlan, render::child_path};
 
 /// A split that has been written to disk and can be rolled back.
 #[derive(Debug)]
@@ -30,8 +28,12 @@ pub struct Applied {
 impl Applied {
     /// Undo the split: restore the parent file, delete generated files, and
     /// remove the generated directory if we created it and it is now empty.
+    ///
+    /// # Notes
+    ///
+    /// - Only remove if empty (avoid clobbering pre-existing sibling modules).
     pub fn rollback(&self) -> Result<(), AppError> {
-        std::fs::write(&self.source_path, &self.parent_backup).map_err(|e| {
+        write(&self.source_path, &self.parent_backup).map_err(|e| {
             AppError::internal(format!(
                 "rollback: restoring {}: {}",
                 self.source_path.display(),
@@ -39,12 +41,10 @@ impl Applied {
             ))
         })?;
         for f in &self.created_files {
-            let _ = std::fs::remove_file(f);
+            let _ = remove_file(f);
         }
         if let Some(dir) = &self.created_dir {
-            // Only remove if empty (avoid clobbering pre-existing sibling
-            // modules).
-            let _ = std::fs::remove_dir(dir);
+            let _ = remove_dir(dir);
         }
         Ok(())
     }
@@ -52,13 +52,17 @@ impl Applied {
 
 /// Write the plan to disk. Performs a conflict check first and never overwrites
 /// an existing module file.
+///
+/// # Notes
+///
+/// - Conflict check: a generated child file must not already exist.
+/// - Create output directory if needed (record whether we created it).
+/// - Format files if enabled
 pub fn write_plan(
     plan: &SplitPlan,
     config: &crate::splitter::config::SplitConfig
 ) -> Result<Applied, AppError> {
     use crate::splitter::render::render_child;
-
-    // Conflict check: a generated child file must not already exist.
     for file in &plan.files {
         let path = child_path(plan, &file.stem);
         if path.exists() {
@@ -68,42 +72,34 @@ pub fn write_plan(
             )));
         }
     }
-
-    let parent_backup = std::fs::read_to_string(&plan.source_path).map_err(|e| {
+    let parent_backup = read_to_string(&plan.source_path).map_err(|e| {
         AppError::internal(format!("reading {}: {}", plan.source_path.display(), e))
     })?;
-
-    // Create output directory if needed (record whether we created it).
     let created_dir = if !plan.out_dir.exists() {
-        std::fs::create_dir_all(&plan.out_dir).map_err(|e| {
+        create_dir_all(&plan.out_dir).map_err(|e| {
             AppError::internal(format!("creating {}: {}", plan.out_dir.display(), e))
         })?;
         Some(plan.out_dir.clone())
     } else {
         None
     };
-
     let mut created_files = Vec::new();
     let mut all_files = Vec::new();
     for file in &plan.files {
         let path = child_path(plan, &file.stem);
         let contents = render_child(plan, file);
-        std::fs::write(&path, contents)
+        write(&path, contents)
             .map_err(|e| AppError::internal(format!("writing {}: {}", path.display(), e)))?;
         created_files.push(path.clone());
         all_files.push(path);
     }
-
-    std::fs::write(&plan.source_path, &plan.parent_contents).map_err(|e| {
+    write(&plan.source_path, &plan.parent_contents).map_err(|e| {
         AppError::internal(format!("writing {}: {}", plan.source_path.display(), e))
     })?;
     all_files.push(plan.source_path.clone());
-
-    // Format files if enabled
     if config.format {
         format_files(&all_files);
     }
-
     Ok(Applied {
         source_path: plan.source_path.clone(),
         parent_backup,
@@ -115,14 +111,17 @@ pub fn write_plan(
 
 /// Run `cargo check` in `manifest_dir`. `all_targets` also checks
 /// tests/examples/benches.
+///
+/// # Notes
+///
+/// - Don't let a project-level `-D warnings` config turn cosmetic warnings into
+///   rollback triggers; we only care about whether it compiles.
 pub fn cargo_check(manifest_dir: &Path, all_targets: bool) -> CheckResult {
     let mut cmd = Command::new("cargo");
     cmd.arg("check").arg("--quiet").current_dir(manifest_dir);
     if all_targets {
         cmd.arg("--all-targets");
     }
-    // Don't let a project-level `-D warnings` config turn cosmetic warnings
-    // into rollback triggers; we only care about whether it compiles.
     cmd.env("RUSTFLAGS", "--cap-lints=warn");
     match cmd.output() {
         Ok(out) => CheckResult {
@@ -160,17 +159,19 @@ pub fn find_manifest_dir(start: &Path) -> Option<PathBuf> {
 }
 
 /// Apply the plan and verify with cargo check. Rolls back on failure.
+///
+/// # Notes
+///
+/// - Rollback on failure
 pub fn apply_and_verify(
     plan: &SplitPlan,
     config: &crate::splitter::config::SplitConfig
 ) -> Result<Applied, AppError> {
     let applied = write_plan(plan, config)?;
-
     if config.verify {
         if let Some(manifest) = find_manifest_dir(&plan.source_path) {
             let result = cargo_check(&manifest, true);
             if !result.ok {
-                // Rollback on failure
                 applied.rollback()?;
                 return Err(AppError::validation(format!(
                     "cargo check failed after split:\n{}",
@@ -179,7 +180,6 @@ pub fn apply_and_verify(
             }
         }
     }
-
     Ok(applied)
 }
 
@@ -226,8 +226,6 @@ pub fn format_files(files: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     #[test]

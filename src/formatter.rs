@@ -136,13 +136,11 @@ impl RustfmtConfig {
             format!("reorder_imports={}", self.imports.reorder_imports),
             format!("unstable_features={}", self.style.unstable_features)
         ];
-
         let mut args = Vec::with_capacity(settings.len() * 2);
         for setting in settings {
             args.push("--config".to_string());
             args.push(setting);
         }
-
         args
     }
 }
@@ -166,16 +164,12 @@ impl RustfmtConfig {
 pub fn format_code() -> AppResult<()> {
     let config = RustfmtConfig::default();
     let args = config.to_args();
-
     let mut command = Command::new("cargo");
     command.arg("+nightly").arg("fmt").arg("--");
-
     for arg in args {
         command.arg(arg);
     }
-
     let status = command.status().map_err(IoError::from)?;
-
     if status.success() {
         io::stdout()
             .lock()
@@ -214,7 +208,6 @@ mod tests {
     fn test_config_to_args() {
         let config = RustfmtConfig::default();
         let args = config.to_args();
-
         assert!(args.contains(&"--config".to_string()));
         assert!(args.contains(&"max_width=99".to_string()));
         assert!(args.contains(&"trailing_comma=Never".to_string()));
@@ -234,7 +227,6 @@ mod tests {
     fn test_config_to_args_pairs() {
         let config = RustfmtConfig::default();
         let args = config.to_args();
-
         for i in (0..args.len()).step_by(2) {
             assert_eq!(args[i], "--config");
             assert!(args[i + 1].contains('='));

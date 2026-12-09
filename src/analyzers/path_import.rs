@@ -39,6 +39,7 @@ mod tests {
     use syn::parse_quote;
 
     use super::*;
+    use crate::fixer::apply_suggestions;
 
     #[test]
     fn test_analyzer_name() {
@@ -54,7 +55,6 @@ mod tests {
                 let content = std::fs::read_to_string("file.txt");
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -67,7 +67,6 @@ mod tests {
                 let err = AppError::NotFound;
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -82,7 +81,6 @@ mod tests {
                 let data = core::mem::size_of::<u32>();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 3);
     }
@@ -98,7 +96,6 @@ mod tests {
                 let m = std::collections::HashMap::new();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -114,7 +111,6 @@ mod tests {
                 let err = Result::Err("error");
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -129,7 +125,6 @@ mod tests {
                 let pi = f64::consts::PI;
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -143,7 +138,6 @@ mod tests {
                 let more = my_mod::sub::func();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -159,7 +153,6 @@ mod tests {
                 }
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -172,7 +165,6 @@ mod tests {
                 crate::util::helper();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 1);
     }
@@ -188,7 +180,6 @@ mod tests {
                 let max = u32::MAX;
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 1);
     }
@@ -198,7 +189,7 @@ mod tests {
         let ast = syn::parse_file(content).unwrap();
         let suggestions = analyzer.suggestions(&ast, content).unwrap();
         let fixed = suggestions.len();
-        let output = crate::fixer::apply_suggestions(content, &suggestions);
+        let output = apply_suggestions(content, &suggestions);
         (fixed, output)
     }
 
@@ -206,7 +197,6 @@ mod tests {
     fn test_fix_rewrites_path_and_adds_import() {
         let content = "fn main() {\n    let content = std::fs::read_to_string(\"file.txt\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 1);
         assert!(output.contains("use std::fs::read_to_string;"));
         assert!(output.contains("read_to_string(\"file.txt\")"));
@@ -217,7 +207,6 @@ mod tests {
     fn test_fix_preserves_comments_and_blank_lines() {
         let content = "// top comment\nfn main() {\n    // inline note\n    let x = std::fs::read_to_string(\"f\");\n\n    let _ = x;\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 1);
         assert!(output.contains("// top comment"), "top comment preserved");
         assert!(
@@ -236,7 +225,6 @@ mod tests {
     fn test_fix_returns_zero_without_issues() {
         let content = "fn main() {\n    let v = Vec::new();\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -245,7 +233,6 @@ mod tests {
     fn test_fix_dedups_repeated_import() {
         let content = "fn main() {\n    let a = std::fs::read_to_string(\"a\");\n    let b = std::fs::read_to_string(\"b\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 2);
         assert_eq!(output.matches("use std::fs::read_to_string;").count(), 1);
     }
@@ -254,7 +241,6 @@ mod tests {
     fn test_fix_skips_short_name_collision() {
         let content = "fn main() {\n    let a = std::fs::read(\"x\");\n    let b = crate::helpers::read(\"y\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert!(output.contains("std::fs::read(\"x\")"));
         assert!(output.contains("crate::helpers::read(\"y\")"));
@@ -266,7 +252,6 @@ mod tests {
     fn test_fix_same_path_repeated_is_not_collision() {
         let content = "fn main() {\n    let a = std::fs::read(\"x\");\n    let b = std::fs::read(\"y\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 2);
         assert_eq!(output.matches("use std::fs::read;").count(), 1);
     }
@@ -275,7 +260,6 @@ mod tests {
     fn test_fix_preserves_generic_arguments() {
         let content = "fn main() {\n    let size = core::mem::size_of::<u32>();\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 1);
         assert!(output.contains("use core::mem::size_of;"));
         assert!(output.contains("size_of::<u32>()"));
@@ -286,7 +270,6 @@ mod tests {
         let content =
             "use crate::util::read;\n\nfn main() {\n    let a = std::fs::read(\"x\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -295,7 +278,6 @@ mod tests {
     fn test_fix_skips_already_imported_path() {
         let content = "use std::fs::read;\n\nfn main() {\n    let a = std::fs::read(\"x\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -304,7 +286,6 @@ mod tests {
     fn test_fix_skips_name_bound_by_local_fn() {
         let content = "fn read(path: &str) -> &str {\n    path\n}\n\nfn main() {\n    let a = std::fs::read(\"x\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -313,7 +294,6 @@ mod tests {
     fn test_fix_skips_name_bound_by_local_binding() {
         let content = "fn main() {\n    let read = 1;\n    let a = std::fs::read(\"x\");\n    let _ = read;\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -322,7 +302,6 @@ mod tests {
     fn test_fix_skips_module_with_foreign_glob() {
         let content = "use helpers::*;\n\nfn main() {\n    let a = std::fs::read(\"x\");\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -331,7 +310,6 @@ mod tests {
     fn test_fix_inserts_import_into_nested_module() {
         let content = "fn top() {\n    let a = std::fs::read_to_string(\"a\");\n}\n\nmod inner {\n    fn f() {\n        let b = std::fs::read_to_string(\"b\");\n    }\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 2);
         assert_eq!(output.matches("use std::fs::read_to_string;").count(), 2);
         assert!(!output.contains("std::fs::read_to_string("));
@@ -346,7 +324,6 @@ mod tests {
     fn test_fix_respects_names_inherited_via_super_glob() {
         let content = "fn read() {}\n\nmod inner {\n    use super::*;\n\n    fn f() {\n        let x = std::fs::read(\"f\");\n    }\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -355,7 +332,6 @@ mod tests {
     fn test_fix_skips_when_descendant_uses_name_bare() {
         let content = "fn parent_call() {\n    let a = std::fs::read(\"f\");\n}\n\nmod inner {\n    use super::*;\n\n    fn g() {\n        read(\"x\");\n    }\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
     }
@@ -364,7 +340,6 @@ mod tests {
     fn test_fix_allows_test_module_with_super_glob() {
         let content = "fn top() {\n    let a = std::fs::read_to_string(\"a\");\n}\n\nmod tests {\n    use super::*;\n\n    fn t() {\n        let b = std::fs::read_to_string(\"b\");\n    }\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 2);
         assert!(!output.contains("std::fs::read_to_string("));
     }
@@ -373,7 +348,6 @@ mod tests {
     fn test_fix_crate_rooted_path() {
         let content = "fn main() {\n    crate::util::helper();\n}\n";
         let (fixed, output) = apply_fix(content);
-
         assert_eq!(fixed, 1);
         assert!(output.contains("use crate::util::helper;"));
         assert!(output.contains("    helper();"));
@@ -393,7 +367,6 @@ mod tests {
                 println!("test");
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -406,7 +379,6 @@ mod tests {
                 let size = core::mem::size_of::<u32>();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -419,7 +391,6 @@ mod tests {
                 let data = alloc::format::format(format_args!("test"));
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -432,7 +403,6 @@ mod tests {
                 let x = fs::read("file");
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -445,7 +415,6 @@ mod tests {
                 let x = std::u32::MAX_VALUE;
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -459,7 +428,6 @@ mod tests {
                 let b = std::io::stdin();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.fixable_count, result.issues.len());
     }
@@ -472,7 +440,6 @@ mod tests {
                 let x = std::fs::read("file");
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
         let issue = &result.issues[0];

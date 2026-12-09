@@ -16,7 +16,6 @@ fn parse_sample_code(code: &str) -> File {
 
 fn bench_path_import_analyzer(c: &mut Criterion) {
     let analyzer = PathImportAnalyzer::new();
-
     let simple_code = parse_sample_code(
         r#"
         fn main() {
@@ -24,7 +23,6 @@ fn bench_path_import_analyzer(c: &mut Criterion) {
         }
         "#
     );
-
     let complex_code = parse_sample_code(
         r#"
         fn main() {
@@ -39,19 +37,16 @@ fn bench_path_import_analyzer(c: &mut Criterion) {
         }
         "#
     );
-
     c.bench_function("path_import_simple", |b| {
-        b.iter(|| analyzer.analyze(black_box(&simple_code), ""))
+        b.iter(|| analyzer.analyze(black_box(&simple_code), ""));
     });
-
     c.bench_function("path_import_complex", |b| {
-        b.iter(|| analyzer.analyze(black_box(&complex_code), ""))
+        b.iter(|| analyzer.analyze(black_box(&complex_code), ""));
     });
 }
 
 fn bench_format_args_analyzer(c: &mut Criterion) {
     let analyzer = FormatArgsAnalyzer::new();
-
     let simple_code = parse_sample_code(
         r#"
         fn main() {
@@ -59,7 +54,6 @@ fn bench_format_args_analyzer(c: &mut Criterion) {
         }
         "#
     );
-
     let complex_code = parse_sample_code(
         r#"
         fn main() {
@@ -70,13 +64,11 @@ fn bench_format_args_analyzer(c: &mut Criterion) {
         }
         "#
     );
-
     c.bench_function("format_args_simple", |b| {
-        b.iter(|| analyzer.analyze(black_box(&simple_code), ""))
+        b.iter(|| analyzer.analyze(black_box(&simple_code), ""));
     });
-
     c.bench_function("format_args_complex", |b| {
-        b.iter(|| analyzer.analyze(black_box(&complex_code), ""))
+        b.iter(|| analyzer.analyze(black_box(&complex_code), ""));
     });
 }
 
@@ -91,9 +83,8 @@ fn bench_file_parsing(c: &mut Criterion) {
         println!("Values: {} {} {}", 1, 2, 3);
     }
     "#;
-
     c.bench_function("syn_parse_file", |b| {
-        b.iter(|| syn::parse_file(black_box(code)))
+        b.iter(|| syn::parse_file(black_box(code)));
     });
 }
 

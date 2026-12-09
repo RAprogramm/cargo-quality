@@ -19,11 +19,9 @@ impl FormatArgsAnalyzer {
     fn analyze_format_macro(mac: &Macro) -> Option<Issue> {
         let format = Self::extract_format_string(mac)?;
         let placeholder_count = Self::count_positional_placeholders(&format);
-
         if placeholder_count >= 3 {
             let span = mac.span();
             let start = span.start();
-
             return Some(Issue::new(
                 start.line,
                 start.column,
@@ -34,7 +32,6 @@ impl FormatArgsAnalyzer {
                 Fix::None
             ));
         }
-
         None
     }
 
@@ -59,7 +56,6 @@ impl FormatArgsAnalyzer {
                 return Some(lit_str.value());
             }
         }
-
         None
     }
 
@@ -80,7 +76,6 @@ impl FormatArgsAnalyzer {
         let bytes = format.as_bytes();
         let mut count = 0;
         let mut index = 0;
-
         while index < bytes.len() {
             match bytes[index] {
                 b'{' => {
@@ -88,7 +83,6 @@ impl FormatArgsAnalyzer {
                         index += 2;
                         continue;
                     }
-
                     let name_start = index + 1;
                     let mut name_end = name_start;
                     while name_end < bytes.len()
@@ -97,12 +91,10 @@ impl FormatArgsAnalyzer {
                     {
                         name_end += 1;
                     }
-
                     let name = &format[name_start..name_end];
                     if name.is_empty() || name.bytes().all(|b| b.is_ascii_digit()) {
                         count += 1;
                     }
-
                     while index < bytes.len() && bytes[index] != b'}' {
                         index += 1;
                     }
@@ -118,7 +110,6 @@ impl FormatArgsAnalyzer {
                 _ => index += 1
             }
         }
-
         count
     }
 }
@@ -133,7 +124,6 @@ impl Analyzer for FormatArgsAnalyzer {
             issues: Vec::new()
         };
         syn::visit::visit_file(&mut visitor, ast);
-
         Ok(AnalysisResult {
             issues:        visitor.issues,
             fixable_count: 0
@@ -160,7 +150,6 @@ impl<'ast> syn::visit::Visit<'ast> for FormatVisitor {
 impl FormatVisitor {
     fn check_macro(&mut self, mac: &Macro) {
         let path = &mac.path;
-
         if (path.is_ident("format")
             || path.is_ident("println")
             || path.is_ident("print")
@@ -199,7 +188,6 @@ mod tests {
                 println!("Values: {} {} {}", 1, 2, 3);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -212,7 +200,6 @@ mod tests {
                 println!("Values: {} {} {}", 1, 2, 3);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
         assert_eq!(result.fixable_count, 0);
@@ -228,7 +215,6 @@ mod tests {
                 println!("Two: {} {}", 1, 2);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -242,7 +228,6 @@ mod tests {
                 println!("Hello {name}");
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -255,7 +240,6 @@ mod tests {
                 let msg = format!("Values: {} {} {}", 1, 2, 3);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -268,7 +252,6 @@ mod tests {
                 print!("Values: {} {} {}", 1, 2, 3);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -283,7 +266,6 @@ mod tests {
                 write!(&mut buf, "Values: {} {} {}", 1, 2, 3).unwrap();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -298,7 +280,6 @@ mod tests {
                 writeln!(&mut buf, "Values: {} {} {}", 1, 2, 3).unwrap();
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert!(!result.issues.is_empty());
     }
@@ -311,7 +292,6 @@ mod tests {
                 println!("Hello {} {} {}", 1, 2, 3);
             }
         };
-
         let edits = analyzer.suggestions(&code, "").unwrap();
         assert!(edits.is_empty());
     }
@@ -330,7 +310,6 @@ mod tests {
                 println!("Hello world");
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -343,7 +322,6 @@ mod tests {
                 println!("{} {} {:?}", a, b, c);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 1);
         assert!(
@@ -362,7 +340,6 @@ mod tests {
                 println!("{a} {b} {c}", a = 1, b = 2, c = 3);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -375,7 +352,6 @@ mod tests {
                 println!("{{}} {{}} {{}} {}", x);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 0);
     }
@@ -388,7 +364,6 @@ mod tests {
                 println!("{0} {1} {2}", a, b, c);
             }
         };
-
         let result = analyzer.analyze(&code, "").unwrap();
         assert_eq!(result.issues.len(), 1);
     }

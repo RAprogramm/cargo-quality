@@ -45,18 +45,14 @@ use console::measure_text_width;
 #[inline]
 pub fn pad_to_width(text: &str, width: usize) -> String {
     let current = measure_text_width(text);
-
     if current >= width {
         return text.to_string();
     }
-
     let padding = width - current;
     let total_capacity = text.len() + padding;
-
     let mut result = String::with_capacity(total_capacity);
     result.push_str(text);
     result.push_str(&" ".repeat(padding));
-
     result
 }
 

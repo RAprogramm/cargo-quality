@@ -19,6 +19,9 @@
 //! println!("Split into {} modules", result.files.len());
 //! ```
 
+use std::fs::read_to_string;
+
+use crate::pure_code::analyze_pure_code;
 pub mod classify;
 pub mod cluster;
 pub mod config;
@@ -34,8 +37,7 @@ use masterror::AppError;
 pub use crate::splitter::{config::SplitConfig, verify::Applied};
 use crate::{
     error::IoError,
-    pure_code,
-    splitter::{plan::SplitPlan, render::child_path, verify::apply_and_verify}
+    splitter::{plan::SplitPlan, verify::apply_and_verify}
 };
 
 /// Split a single Rust file into submodules.
@@ -59,8 +61,7 @@ use crate::{
 ///
 /// `AppResult<Applied>` containing the applied split details, or an error.
 pub fn split_file(path: &Path, config: &SplitConfig) -> Result<Applied, AppError> {
-    let src = std::fs::read_to_string(path).map_err(IoError::from)?;
-
+    let src = read_to_string(path).map_err(IoError::from)?;
     let plan = build_plan(path, &src, config)?;
     apply_and_verify(&plan, config)
 }
@@ -78,11 +79,14 @@ pub fn split_file(path: &Path, config: &SplitConfig) -> Result<Applied, AppError
 /// # Returns
 ///
 /// `AppResult<Vec<Applied>>` - List of applied splits.
+///
+/// # Notes
+///
+/// - Check if file exceeds max_lines
+/// - Continue with other files
 pub fn split_recursive(path: &Path, config: &SplitConfig) -> Result<Vec<Applied>, AppError> {
     use ignore::WalkBuilder;
-
     let mut results = Vec::new();
-
     for entry in WalkBuilder::new(path)
         .follow_links(true)
         .git_ignore(true)
@@ -95,26 +99,11 @@ pub fn split_recursive(path: &Path, config: &SplitConfig) -> Result<Vec<Applied>
         if entry.file_type().is_some_and(|ft| ft.is_file())
             && entry_path.extension().and_then(|s| s.to_str()) == Some("rs")
         {
-            // Check if file exceeds max_lines
-            if let Ok(src) = std::fs::read_to_string(entry_path) {
+            if let Ok(src) = read_to_string(entry_path) {
                 let line_count = if config.use_pure_lines {
-                    match crate::pure_code::analyze_pure_code(entry_path, &config.pure_config) {
-                        Ok(stats) => {
-                            eprintln!(
-                                "DEBUG: {} pure lines: {}",
-                                entry_path.display(),
-                                stats.pure_code_lines
-                            );
-                            stats.pure_code_lines
-                        }
-                        Err(e) => {
-                            eprintln!(
-                                "DEBUG: pure code analysis failed for {}: {}",
-                                entry_path.display(),
-                                e
-                            );
-                            src.lines().count()
-                        }
+                    match analyze_pure_code(entry_path, &config.pure_config) {
+                        Ok(stats) => stats.pure_code_lines,
+                        Err(_) => src.lines().count()
                     }
                 } else {
                     src.lines().count()
@@ -125,21 +114,18 @@ pub fn split_recursive(path: &Path, config: &SplitConfig) -> Result<Vec<Applied>
                         Ok(applied) => results.push(applied),
                         Err(e) => {
                             eprintln!("Failed to split {}: {}", entry_path.display(), e);
-                            // Continue with other files
                         }
                     }
                 }
             }
         }
     }
-
     Ok(results)
 }
 
 /// Dry run: show what would be split without writing files.
 pub fn dry_run(path: &Path, config: &SplitConfig) -> Result<SplitPlan, AppError> {
-    let src = std::fs::read_to_string(path).map_err(IoError::from)?;
-
+    let src = read_to_string(path).map_err(IoError::from)?;
     build_plan(path, &src, config)
 }
 
@@ -147,7 +133,7 @@ use crate::splitter::plan::build_plan;
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::{fs::write, io::Write};
 
     use tempfile::NamedTempFile;
 
@@ -174,12 +160,12 @@ pub fn helper() -> i32 {
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(src.as_bytes()).unwrap();
         file.flush().unwrap();
-
-        let mut config = SplitConfig::default();
-        config.max_lines = 10; // Force split
-        config.dry_run = true;
-        config.verify = false;
-
+        let config = SplitConfig {
+            max_lines: 10,
+            dry_run: true,
+            verify: false,
+            ..Default::default()
+        };
         let plan = dry_run(file.path(), &config).unwrap();
         assert!(!plan.files.is_empty());
     }
@@ -192,12 +178,12 @@ pub struct Foo { bar: i32 }
 impl Foo { pub fn new() -> Self { Self { bar: 0 } } }
 pub fn helper() -> i32 { 42 }
 "#;
-        std::fs::write(temp.path().join("large.rs"), src).unwrap();
-
-        let mut config = SplitConfig::default();
-        config.max_lines = 2;
-        config.verify = false;
-
+        write(temp.path().join("large.rs"), src).unwrap();
+        let config = SplitConfig {
+            max_lines: 3,
+            verify: false,
+            ..Default::default()
+        };
         let results = split_recursive(temp.path(), &config).unwrap();
         assert!(!results.is_empty());
     }

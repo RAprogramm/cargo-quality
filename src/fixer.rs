@@ -29,7 +29,6 @@ use crate::analyzer::{Suggestion, TextEdit};
 /// The edited source
 pub fn apply_suggestions(source: &str, suggestions: &[Suggestion]) -> String {
     let mut edits: Vec<TextEdit> = suggestions.iter().map(|s| s.edit.clone()).collect();
-
     let mut seen = HashSet::new();
     let mut grouped: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
     for suggestion in suggestions {
@@ -42,7 +41,6 @@ pub fn apply_suggestions(source: &str, suggestions: &[Suggestion]) -> String {
                 .push(import.statement.as_str());
         }
     }
-
     for (offset, statements) in grouped {
         let mut block = statements.join("\n");
         block.push('\n');
@@ -51,7 +49,6 @@ pub fn apply_suggestions(source: &str, suggestions: &[Suggestion]) -> String {
             replacement: block
         });
     }
-
     apply_edits(source, edits)
 }
 
@@ -83,12 +80,10 @@ pub fn apply_suggestions(source: &str, suggestions: &[Suggestion]) -> String {
 /// ```
 pub fn apply_edits(source: &str, mut edits: Vec<TextEdit>) -> String {
     edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
-
     let mut output = source.to_string();
     for edit in edits {
         output.replace_range(edit.range, &edit.replacement);
     }
-
     output
 }
 
@@ -107,7 +102,6 @@ pub fn apply_edits(source: &str, mut edits: Vec<TextEdit>) -> String {
 /// Byte offset for import insertion
 pub fn import_insertion_offset(source: &str) -> usize {
     let mut offset = 0;
-
     for line in source.split_inclusive('\n') {
         let trimmed = line.trim_start();
         if trimmed.is_empty()
@@ -120,7 +114,6 @@ pub fn import_insertion_offset(source: &str) -> usize {
             break;
         }
     }
-
     offset
 }
 

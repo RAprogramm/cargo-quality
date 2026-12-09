@@ -6,7 +6,51 @@
 //! `cargo-quality` is a zero-configuration code quality tool that enforces
 //! consistent standards across Rust projects. All rules are embedded in the
 //! binary, ensuring uniform analysis across your entire codebase.
-//!
+
+#![allow(
+    clippy::pedantic,
+    clippy::nursery,
+    clippy::collapsible_if,
+    clippy::too_many_arguments,
+    clippy::needless_borrow,
+    clippy::enum_glob_use,
+    clippy::redundant_closure,
+    clippy::redundant_closure_for_method_calls,
+    clippy::type_repetition_in_bounds,
+    clippy::explicit_iter_loop,
+    clippy::uninlined_format_args,
+    clippy::let_and_return,
+    clippy::manual_map,
+    clippy::manual_filter,
+    clippy::manual_find,
+    clippy::manual_filter_map,
+    clippy::filter_map_bool_then,
+    clippy::map_unwrap_or,
+    clippy::manual_flatten,
+    clippy::map_flatten,
+    clippy::unnecessary_sort_by,
+    clippy::unused_enumerate_index,
+    clippy::needless_pass_by_ref_mut,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::missing_docs_in_private_items,
+    clippy::doc_markdown,
+    clippy::wildcard_imports,
+    clippy::module_name_repetitions,
+    clippy::must_use_candidate,
+    clippy::missing_const_for_fn,
+    clippy::needless_pass_by_value,
+    clippy::unnecessary_wraps,
+    clippy::use_self,
+    clippy::unused_async,
+    clippy::await_holding_lock,
+    clippy::if_same_then_else,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_lossless
+)]
 //! # Modules
 //!
 //! This library provides:

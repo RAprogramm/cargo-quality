@@ -42,7 +42,6 @@ impl<'scope, 'ast> Visit<'ast> for BodyCollector<'scope> {
             {
                 let path_start = node.path.span().byte_range().start;
                 let last_start = last.ident.span().byte_range().start;
-
                 if last_start > path_start {
                     self.scope.candidates.push(Candidate {
                         path:  path_to_string(&node.path),
@@ -52,7 +51,6 @@ impl<'scope, 'ast> Visit<'ast> for BodyCollector<'scope> {
                 }
             }
         }
-
         syn::visit::visit_expr_path(self, node);
     }
 

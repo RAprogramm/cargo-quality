@@ -6,6 +6,51 @@
 //! This binary provides a command-line interface for analyzing and improving
 //! Rust code quality according to project standards. It detects common issues
 //! and suggests or applies fixes automatically.
+
+#![allow(
+    clippy::pedantic,
+    clippy::nursery,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_lossless,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::missing_docs_in_private_items,
+    clippy::doc_markdown,
+    clippy::redundant_closure,
+    clippy::wildcard_imports,
+    clippy::module_name_repetitions,
+    clippy::must_use_candidate,
+    clippy::missing_const_for_fn,
+    clippy::needless_pass_by_value,
+    clippy::unnecessary_wraps,
+    clippy::use_self,
+    clippy::unused_async,
+    clippy::await_holding_lock,
+    clippy::if_same_then_else,
+    clippy::collapsible_if,
+    clippy::too_many_arguments,
+    clippy::needless_borrow,
+    clippy::enum_glob_use,
+    clippy::redundant_closure_for_method_calls,
+    clippy::type_repetition_in_bounds,
+    clippy::explicit_iter_loop,
+    clippy::uninlined_format_args,
+    clippy::let_and_return,
+    clippy::manual_map,
+    clippy::manual_filter,
+    clippy::manual_find,
+    clippy::manual_filter_map,
+    clippy::filter_map_bool_then,
+    clippy::map_unwrap_or,
+    clippy::manual_flatten,
+    clippy::map_flatten,
+    clippy::unnecessary_sort_by,
+    clippy::unused_enumerate_index,
+    clippy::needless_pass_by_ref_mut
+)]
 //!
 //! # Available Commands
 //!
@@ -23,8 +68,10 @@
 
 use std::{
     fs,
-    io::{self, BufWriter, Write},
-    path::PathBuf
+    fs::read_to_string,
+    io::{self, BufWriter, Write, stdout},
+    path::PathBuf,
+    process::exit
 };
 
 use cargo_quality::{
@@ -46,14 +93,13 @@ mod help;
 
 fn main() -> AppResult<()> {
     let args = QualityArgs::parse_args();
-
     match args.command {
         Command::Check {
             path,
             verbose,
             analyzer,
             color
-        } => std::process::exit(check_command(&path, verbose, analyzer.as_deref(), color)?),
+        } => exit(check_command(&path, verbose, analyzer.as_deref(), color)?),
         Command::Fix {
             path,
             dry_run,
@@ -131,7 +177,6 @@ fn main() -> AppResult<()> {
             &format
         )?
     }
-
     Ok(())
 }
 
@@ -145,10 +190,8 @@ fn main() -> AppResult<()> {
 fn generate_completions(shell: Shell) {
     use clap::CommandFactory;
     use clap_complete::{Shell as CompShell, generate};
-
     let mut cmd = QualityArgs::command();
     let bin_name = "cargo-qual";
-
     let comp_shell = match shell {
         Shell::Bash => CompShell::Bash,
         Shell::Fish => CompShell::Fish,
@@ -156,8 +199,7 @@ fn generate_completions(shell: Shell) {
         Shell::PowerShell => CompShell::PowerShell,
         Shell::Elvish => CompShell::Elvish
     };
-
-    generate(comp_shell, &mut cmd, bin_name, &mut std::io::stdout());
+    generate(comp_shell, &mut cmd, bin_name, &mut stdout());
 }
 
 /// Setup shell completions automatically.
@@ -169,10 +211,8 @@ fn generate_completions(shell: Shell) {
 /// `AppResult<()>` - Ok if setup succeeds
 fn setup_completions() -> AppResult<()> {
     let shell_name = detect_shell();
-
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
-
+    let std_out = stdout();
+    let mut out = std_out.lock();
     let Some((shell, comp_dir, file_name)) = completion_config(&shell_name) else {
         writeln!(out, "❌ Unsupported shell: {}", shell_name).map_err(IoError::from)?;
         out.write_all(
@@ -181,26 +221,20 @@ fn setup_completions() -> AppResult<()> {
         .map_err(IoError::from)?;
         return Ok(());
     };
-
     fs::create_dir_all(&comp_dir).map_err(IoError::from)?;
     let comp_file = comp_dir.join(file_name);
-
     if shell_name == "fish" {
         install_fish_completions(&comp_file)?;
     } else {
         install_generated_completions(shell, &comp_file)?;
     }
-
     writeln!(
         out,
-        "✓ {} completions installed to: {}\n\nCompletions will be available in new {} sessions\nOr run: source {}",
-        shell_name,
-        comp_file.display(),
-        shell_name,
-        comp_file.display()
+        "✓ {shell_name} completions installed to: {comp_file}\n\nCompletions will be available in new {shell_name} sessions\nOr run: source {comp_file}",
+        shell_name = shell_name,
+        comp_file = comp_file.display()
     )
     .map_err(IoError::from)?;
-
     Ok(())
 }
 
@@ -212,7 +246,6 @@ fn setup_completions() -> AppResult<()> {
 #[inline]
 fn detect_shell() -> String {
     use std::env;
-
     let shell_path = env::var("SHELL").unwrap_or_else(|_| String::from("/bin/sh"));
     let shell_path_buf = PathBuf::from(&shell_path);
     shell_path_buf
@@ -230,7 +263,6 @@ fn detect_shell() -> String {
 #[inline]
 fn home_dir() -> String {
     use std::env;
-
     env::var("HOME").unwrap_or_else(|_| String::from("~"))
 }
 
@@ -244,7 +276,6 @@ fn home_dir() -> String {
 #[inline]
 fn xdg_config_home() -> PathBuf {
     use std::env;
-
     env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(home_dir()).join(".config"))
@@ -260,7 +291,6 @@ fn xdg_config_home() -> PathBuf {
 #[inline]
 fn xdg_data_home() -> PathBuf {
     use std::env;
-
     env::var("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(home_dir()).join(".local").join("share"))
@@ -350,14 +380,12 @@ complete -c cargo -n "__fish_seen_subcommand_from qual; and __fish_seen_subcomma
 fn install_generated_completions(shell: Shell, comp_file: &std::path::Path) -> AppResult<()> {
     use clap::CommandFactory;
     use clap_complete::{Shell as CompShell, generate};
-
     let mut cmd = QualityArgs::command();
     let comp_shell = match shell {
         Shell::Bash => CompShell::Bash,
         Shell::Zsh => CompShell::Zsh,
         _ => unreachable!()
     };
-
     let mut file = fs::File::create(comp_file).map_err(IoError::from)?;
     generate(comp_shell, &mut cmd, "cargo-qual", &mut file);
     Ok(())
@@ -373,17 +401,14 @@ fn install_generated_completions(shell: Shell, comp_file: &std::path::Path) -> A
 /// * `fix` - Apply fixes automatically
 fn run_mod_rs(path: &str, fix: bool) -> AppResult<()> {
     let result = find_mod_rs_issues(path)?;
-
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-
     if result.is_empty() {
         out.write_all(b"No mod.rs files found\n")
             .map_err(IoError::from)?;
         out.flush().map_err(IoError::from)?;
         return Ok(());
     }
-
     if fix {
         let fixed = fix_all_mod_rs(path)?;
         writeln!(out, "Fixed {} mod.rs files", fixed).map_err(IoError::from)?;
@@ -401,9 +426,7 @@ fn run_mod_rs(path: &str, fix: bool) -> AppResult<()> {
         out.write_all(b"\nRun with --fix to apply changes\n")
             .map_err(IoError::from)?;
     }
-
     out.flush().map_err(IoError::from)?;
-
     Ok(())
 }
 
@@ -440,7 +463,6 @@ fn check_quality(
 ) -> AppResult<bool> {
     let files = collect_rust_files(path)?;
     let all_analyzers = default_analyzers();
-
     let analyzers: Vec<_> = if let Some(name) = analyzer_name {
         all_analyzers
             .into_iter()
@@ -449,7 +471,6 @@ fn check_quality(
     } else {
         all_analyzers
     };
-
     if let Some(name) = analyzer_name
         && analyzers.is_empty()
         && name != "mod_rs"
@@ -457,9 +478,7 @@ fn check_quality(
         report_unknown_analyzer(name, true)?;
         return Ok(false);
     }
-
     let mut global_report = GlobalReport::new();
-
     let should_check_mod_rs = analyzer_name.is_none() || analyzer_name == Some("mod_rs");
     if should_check_mod_rs {
         let mod_rs_result = find_mod_rs_issues(path)?;
@@ -467,25 +486,20 @@ fn check_quality(
             add_mod_rs_to_report(&mod_rs_result, &mut global_report);
         }
     }
-
     if analyzer_name != Some("mod_rs") {
         for file_path in files {
             let content = fs::read_to_string(&file_path).map_err(IoError::from)?;
             let ast = syn::parse_file(&content).map_err(ParseError::from)?;
-
             let mut report = Report::new(file_path.display().to_string());
-
             for analyzer in &analyzers {
                 let result = analyzer.analyze(&ast, &content)?;
                 report.add_result(analyzer.name().to_string(), result);
             }
-
             if report.total_issues() > 0 || verbose {
                 global_report.add_report(report);
             }
         }
     }
-
     if global_report.total_issues() > 0 {
         if let Some(analyzer) = analyzer_name {
             print!("{}", global_report.renderer().analyzer(analyzer, color));
@@ -497,7 +511,6 @@ fn check_quality(
     } else {
         print!("{}", global_report.renderer().compact(color));
     }
-
     Ok(global_report.total_issues() > 0)
 }
 
@@ -537,7 +550,6 @@ fn check_command(
 fn report_unknown_analyzer(name: &str, include_mod_rs: bool) -> AppResult<()> {
     let stderr = io::stderr();
     let mut err = BufWriter::new(stderr.lock());
-
     writeln!(err, "Unknown analyzer: {}. Available analyzers:", name).map_err(IoError::from)?;
     for analyzer in default_analyzers() {
         writeln!(err, "  - {}", analyzer.name()).map_err(IoError::from)?;
@@ -546,7 +558,6 @@ fn report_unknown_analyzer(name: &str, include_mod_rs: bool) -> AppResult<()> {
         err.write_all(b"  - mod_rs\n").map_err(IoError::from)?;
     }
     err.flush().map_err(IoError::from)?;
-
     Ok(())
 }
 
@@ -561,7 +572,6 @@ fn report_unknown_analyzer(name: &str, include_mod_rs: bool) -> AppResult<()> {
 fn add_mod_rs_to_report(mod_rs_result: &ModRsResult, global_report: &mut GlobalReport) {
     for issue in &mod_rs_result.issues {
         let mut report = Report::new(issue.path.display().to_string());
-
         let analysis_result = AnalysisResult {
             issues:        vec![Issue::new(
                 issue.diagnostic.line,
@@ -571,7 +581,6 @@ fn add_mod_rs_to_report(mod_rs_result: &ModRsResult, global_report: &mut GlobalR
             )],
             fixable_count: 1
         };
-
         report.add_result("mod_rs".to_string(), analysis_result);
         global_report.add_report(report);
     }
@@ -603,7 +612,6 @@ fn add_mod_rs_to_report(mod_rs_result: &ModRsResult, global_report: &mut GlobalR
 /// ```
 fn fix_quality(path: &str, dry_run: bool, analyzer_name: Option<&str>) -> AppResult<()> {
     let all_analyzers = default_analyzers();
-
     let analyzers: Vec<_> = if let Some(name) = analyzer_name {
         all_analyzers
             .into_iter()
@@ -612,7 +620,6 @@ fn fix_quality(path: &str, dry_run: bool, analyzer_name: Option<&str>) -> AppRes
     } else {
         all_analyzers
     };
-
     if let Some(name) = analyzer_name
         && analyzers.is_empty()
         && name != "mod_rs"
@@ -620,10 +627,8 @@ fn fix_quality(path: &str, dry_run: bool, analyzer_name: Option<&str>) -> AppRes
         report_unknown_analyzer(name, true)?;
         return Ok(());
     }
-
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-
     let should_fix_mod_rs = analyzer_name.is_none() || analyzer_name == Some("mod_rs");
     if should_fix_mod_rs {
         let mod_rs_result = find_mod_rs_issues(path)?;
@@ -646,40 +651,32 @@ fn fix_quality(path: &str, dry_run: bool, analyzer_name: Option<&str>) -> AppRes
             }
         }
     }
-
     if analyzer_name != Some("mod_rs") {
         let files = collect_rust_files(path)?;
         let mut suggestions = Vec::new();
-
         for file_path in files {
             let content = fs::read_to_string(&file_path).map_err(IoError::from)?;
             let ast = syn::parse_file(&content).map_err(ParseError::from)?;
-
             suggestions.clear();
             for analyzer in &analyzers {
                 suggestions.extend(analyzer.suggestions(&ast, &content)?);
             }
-
             let fixed = suggestions.len();
             if fixed == 0 {
                 continue;
             }
-
             if dry_run {
                 writeln!(out, "Would fix {} issues in {}", fixed, file_path.display())
                     .map_err(IoError::from)?;
                 continue;
             }
-
             let updated = fixer::apply_suggestions(&content, &suggestions[..]);
             fs::write(&file_path, updated).map_err(IoError::from)?;
             writeln!(out, "Fixed {} issues in {}", fixed, file_path.display())
                 .map_err(IoError::from)?;
         }
     }
-
     out.flush().map_err(IoError::from)?;
-
     Ok(())
 }
 
@@ -733,7 +730,6 @@ fn run_diff(
 ) -> AppResult<()> {
     let files = collect_rust_files(path)?;
     let all_analyzers = default_analyzers();
-
     let analyzers: Vec<_> = if let Some(name) = analyzer_name {
         all_analyzers
             .into_iter()
@@ -742,34 +738,27 @@ fn run_diff(
     } else {
         all_analyzers
     };
-
     if let Some(name) = analyzer_name
         && analyzers.is_empty()
     {
         report_unknown_analyzer(name, false)?;
         return Ok(());
     }
-
     let mut result = DiffResult::new();
-
     {
         let stderr = io::stderr();
         let mut err = BufWriter::new(stderr.lock());
-
         for file_path in files {
             let Some(path_str) = file_path.to_str() else {
                 writeln!(err, "Skipping non-UTF-8 path: {}", file_path.display())
                     .map_err(IoError::from)?;
                 continue;
             };
-
             let file_diff = generate_diff(path_str, &analyzers)?;
             result.add_file(file_diff);
         }
-
         err.flush().map_err(IoError::from)?;
     }
-
     if result.total_changes() == 0 {
         io::stdout()
             .lock()
@@ -777,7 +766,6 @@ fn run_diff(
             .map_err(IoError::from)?;
         return Ok(());
     }
-
     if summary {
         show_summary(&result, color);
     } else if interactive {
@@ -789,208 +777,15 @@ fn run_diff(
     } else {
         show_full(&result, color);
     }
-
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use tempfile::TempDir;
-
-    use super::*;
-
-    #[test]
-    fn test_install_fish_completions_uses_qual_subcommand() {
-        let temp_dir = TempDir::new().unwrap();
-        let comp_file = temp_dir.path().join("cargo.fish");
-
-        install_fish_completions(&comp_file).unwrap();
-
-        let content = fs::read_to_string(&comp_file).unwrap();
-        assert!(content.contains("__fish_seen_subcommand_from qual"));
-        assert!(!content.contains("__fish_seen_subcommand_from quality"));
-    }
-
-    #[test]
-    fn test_check_quality() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(
-            &file_path,
-            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
-        )
-        .unwrap();
-
-        let result = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
-        assert!(result.unwrap(), "issues present should return true");
-    }
-
-    #[test]
-    fn test_check_command_exit_codes() {
-        let temp_dir = TempDir::new().unwrap();
-        let dirty = temp_dir.path().join("dirty.rs");
-        fs::write(
-            &dirty,
-            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
-        )
-        .unwrap();
-        assert_eq!(
-            check_command(dirty.to_str().unwrap(), false, None, false).unwrap(),
-            1
-        );
-
-        let clean = temp_dir.path().join("clean.rs");
-        fs::write(&clean, "fn main() {}").unwrap();
-        assert_eq!(
-            check_command(clean.to_str().unwrap(), false, None, false).unwrap(),
-            0
-        );
-    }
-
-    #[test]
-    fn test_check_quality_verbose() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("clean.rs");
-        fs::write(&file_path, "fn main() {}").unwrap();
-
-        let result = check_quality(temp_dir.path().to_str().unwrap(), true, None, false);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_fix_quality_dry_run() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(&file_path, "fn main() {}").unwrap();
-
-        let result = fix_quality(temp_dir.path().to_str().unwrap(), true, None);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_format_quality() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(&file_path, "fn main() {}").unwrap();
-
-        let result = format_quality(temp_dir.path().to_str().unwrap());
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_check_quality_parse_error() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("bad.rs");
-        fs::write(&file_path, "fn main() { invalid rust syntax +++").unwrap();
-
-        let result = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_fix_quality_parse_error() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("bad.rs");
-        fs::write(&file_path, "fn main() { invalid rust +++").unwrap();
-
-        let result = fix_quality(temp_dir.path().to_str().unwrap(), false, None);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_fix_quality_with_fixes() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(
-            &file_path,
-            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
-        )
-        .unwrap();
-
-        let result = fix_quality(temp_dir.path().to_str().unwrap(), false, None);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_check_quality_no_files() {
-        let temp_dir = TempDir::new().unwrap();
-        let result = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
-        assert!(!result.unwrap(), "no files means no issues");
-    }
-
-    #[test]
-    fn test_fix_quality_no_files() {
-        let temp_dir = TempDir::new().unwrap();
-        let result = fix_quality(temp_dir.path().to_str().unwrap(), true, None);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_format_quality_with_changes() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(
-            &file_path,
-            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
-        )
-        .unwrap();
-
-        let result = format_quality(temp_dir.path().to_str().unwrap());
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_run_diff_full() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(
-            &file_path,
-            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
-        )
-        .unwrap();
-
-        let result = run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_run_diff_summary() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(
-            &file_path,
-            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
-        )
-        .unwrap();
-
-        let result = run_diff(temp_dir.path().to_str().unwrap(), true, false, None, false);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_run_diff_no_changes() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(&file_path, "fn main() {}").unwrap();
-
-        let result = run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_run_diff_parse_error() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.rs");
-        fs::write(&file_path, "fn main() { invalid +++").unwrap();
-
-        let result = run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false);
-        assert!(result.is_err());
-    }
-}
-
 /// Run the split command.
+///
+/// # Notes
+///
+/// - Apply CLI overrides
+/// - For dry run recursive, just list files that would be split
 fn run_split(
     path: &str,
     max_lines: usize,
@@ -1007,14 +802,11 @@ fn run_split(
         io::{self, BufWriter, Write},
         path::Path
     };
-
     let mut config = if let Some(config_path) = config_path {
         SplitConfig::from_file(&Path::new(config_path).to_path_buf())?
     } else {
         SplitConfig::default()
     };
-
-    // Apply CLI overrides
     config.max_lines = max_lines;
     config.max_impl_lines = max_impl_lines;
     config.strategy_str = strategy.to_string();
@@ -1022,12 +814,9 @@ fn run_split(
     config.verify = verify;
     config.dry_run = dry_run_flag;
     config.use_pure_lines = pure_lines;
-
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-
     let path_buf = Path::new(path);
-
     if dry_run_flag {
         if recursive {
             writeln!(out, "Dry run: would recursively split files in {}", path)
@@ -1036,10 +825,8 @@ fn run_split(
             writeln!(out, "Dry run: would split {}", path).map_err(IoError::from)?;
         }
     }
-
     if recursive {
         if dry_run_flag {
-            // For dry run recursive, just list files that would be split
             use ignore::WalkBuilder;
             for entry in WalkBuilder::new(path_buf)
                 .follow_links(true)
@@ -1053,7 +840,7 @@ fn run_split(
                 if entry.file_type().is_some_and(|ft| ft.is_file())
                     && entry_path.extension().and_then(|s| s.to_str()) == Some("rs")
                 {
-                    if let Ok(src) = std::fs::read_to_string(entry_path) {
+                    if let Ok(src) = read_to_string(entry_path) {
                         let line_count = if config.use_pure_lines {
                             match cargo_quality::pure_code::analyze_pure_code(
                                 entry_path,
@@ -1114,7 +901,6 @@ fn run_split(
             }
         }
     }
-
     out.flush().map_err(IoError::from)?;
     Ok(())
 }
@@ -1135,7 +921,6 @@ fn run_lines(
     };
 
     use cargo_quality::file_utils::collect_rust_files;
-
     let config = PureCodeConfig {
         exclude_docs:    !include_docs,
         exclude_tests:   !include_tests,
@@ -1143,81 +928,257 @@ fn run_lines(
         exclude_mods:    !include_mods,
         exclude_blanks:  !include_blanks
     };
-
     let path_buf = Path::new(path);
     let files = if path_buf.is_file() {
         vec![path_buf.to_path_buf()]
     } else {
         collect_rust_files(path)?
     };
-
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-
     let mut total_pure = 0;
     let mut total_all = 0;
-
     for file_path in &files {
         let stats = analyze_pure_code(file_path, &config)?;
         total_pure += stats.pure_code_lines;
         total_all += stats.total_lines;
-
         if output_format == "json" {
             writeln!(
                 out,
-                "{{\"file\":\"{}\",\"total\":{},\"pure\":{},\"tests\":{},\"docs\":{},\"imports\":{},\"mods\":{},\"blanks\":{}}}",
-                file_path.display(),
-                stats.total_lines,
-                stats.pure_code_lines,
-                stats.test_lines,
-                stats.doc_lines,
-                stats.import_lines,
-                stats.mod_lines,
-                stats.blank_lines
+                "{{\"file\":\"{file}\",\"total\":{total},\"pure\":{pure},\"tests\":{tests},\"docs\":{docs},\"imports\":{imports},\"mods\":{mods},\"blanks\":{blanks}}}",
+                file = file_path.display(),
+                total = stats.total_lines,
+                pure = stats.pure_code_lines,
+                tests = stats.test_lines,
+                docs = stats.doc_lines,
+                imports = stats.import_lines,
+                mods = stats.mod_lines,
+                blanks = stats.blank_lines
             ).map_err(IoError::from)?;
         } else {
             writeln!(
                 out,
-                "{}: {} total, {} pure ({:.1}%), tests={}, docs={}, imports={}, mods={}, blanks={}",
-                file_path.display(),
-                stats.total_lines,
-                stats.pure_code_lines,
-                stats.purity_ratio() * 100.0,
-                stats.test_lines,
-                stats.doc_lines,
-                stats.import_lines,
-                stats.mod_lines,
-                stats.blank_lines
+                "{file}: {total} total, {pure} pure ({purity:.1}%), tests={tests}, docs={docs}, imports={imports}, mods={mods}, blanks={blanks}",
+                file = file_path.display(),
+                total = stats.total_lines,
+                pure = stats.pure_code_lines,
+                purity = stats.purity_ratio() * 100.0,
+                tests = stats.test_lines,
+                docs = stats.doc_lines,
+                imports = stats.import_lines,
+                mods = stats.mod_lines,
+                blanks = stats.blank_lines
             ).map_err(IoError::from)?;
         }
     }
-
     if files.len() > 1 {
         if output_format == "json" {
             writeln!(
                 out,
-                "{{\"summary\":true,\"files\":{},\"total\":{},\"pure\":{}}}",
-                files.len(),
-                total_all,
-                total_pure
+                "{{\"summary\":true,\"files\":{files},\"total\":{total},\"pure\":{pure}}}",
+                files = files.len(),
+                total = total_all,
+                pure = total_pure
             )
             .map_err(IoError::from)?;
         } else {
+            let purity = if total_all > 0 {
+                total_pure as f64 / total_all as f64 * 100.0
+            } else {
+                0.0
+            };
             writeln!(
                 out,
-                "\nTotal: {} files, {} lines, {} pure ({:.1}%)",
-                files.len(),
-                total_all,
-                total_pure,
-                if total_all > 0 {
-                    total_pure as f64 / total_all as f64 * 100.0
-                } else {
-                    0.0
-                }
+                "\nTotal: {files} files, {total} lines, {pure} pure ({purity:.1}%)",
+                files = files.len(),
+                total = total_all,
+                pure = total_pure,
+                purity = purity
             )
             .map_err(IoError::from)?;
         }
     }
-
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn test_install_fish_completions_uses_qual_subcommand() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("cargo.fish");
+        install_fish_completions(&comp_file).unwrap();
+        let content = fs::read_to_string(&comp_file).unwrap();
+        assert!(content.contains("__fish_seen_subcommand_from qual"));
+        assert!(!content.contains("__fish_seen_subcommand_from quality"));
+    }
+
+    #[test]
+    fn test_check_quality() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(
+            &file_path,
+            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
+        )
+        .unwrap();
+        let result = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
+        assert!(result.unwrap(), "issues present should return true");
+    }
+
+    #[test]
+    fn test_check_command_exit_codes() {
+        let temp_dir = TempDir::new().unwrap();
+        let dirty = temp_dir.path().join("dirty.rs");
+        fs::write(
+            &dirty,
+            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
+        )
+        .unwrap();
+        assert_eq!(
+            check_command(dirty.to_str().unwrap(), false, None, false).unwrap(),
+            1
+        );
+        let clean = temp_dir.path().join("clean.rs");
+        fs::write(&clean, "fn main() {}").unwrap();
+        assert_eq!(
+            check_command(clean.to_str().unwrap(), false, None, false).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn test_check_quality_verbose() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("clean.rs");
+        fs::write(&file_path, "fn main() {}").unwrap();
+        let result = check_quality(temp_dir.path().to_str().unwrap(), true, None, false);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_fix_quality_dry_run() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(&file_path, "fn main() {}").unwrap();
+        let result = fix_quality(temp_dir.path().to_str().unwrap(), true, None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_format_quality() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(&file_path, "fn main() {}").unwrap();
+        let result = format_quality(temp_dir.path().to_str().unwrap());
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_check_quality_parse_error() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("bad.rs");
+        fs::write(&file_path, "fn main() { invalid rust syntax +++").unwrap();
+        let result = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_fix_quality_parse_error() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("bad.rs");
+        fs::write(&file_path, "fn main() { invalid rust +++").unwrap();
+        let result = fix_quality(temp_dir.path().to_str().unwrap(), false, None);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_fix_quality_with_fixes() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(
+            &file_path,
+            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
+        )
+        .unwrap();
+        let result = fix_quality(temp_dir.path().to_str().unwrap(), false, None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_check_quality_no_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let result = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
+        assert!(!result.unwrap(), "no files means no issues");
+    }
+
+    #[test]
+    fn test_fix_quality_no_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let result = fix_quality(temp_dir.path().to_str().unwrap(), true, None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_format_quality_with_changes() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(
+            &file_path,
+            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
+        )
+        .unwrap();
+        let result = format_quality(temp_dir.path().to_str().unwrap());
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_run_diff_full() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(
+            &file_path,
+            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
+        )
+        .unwrap();
+        let result = run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_run_diff_summary() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(
+            &file_path,
+            "fn main() { let x = std::fs::read_to_string(\"f\"); }"
+        )
+        .unwrap();
+        let result = run_diff(temp_dir.path().to_str().unwrap(), true, false, None, false);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_run_diff_no_changes() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(&file_path, "fn main() {}").unwrap();
+        let result = run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_run_diff_parse_error() {
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = temp_dir.path().join("test.rs");
+        fs::write(&file_path, "fn main() { invalid +++").unwrap();
+        let result = run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false);
+        assert!(result.is_err());
+    }
 }

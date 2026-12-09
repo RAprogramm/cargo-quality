@@ -68,23 +68,19 @@ pub fn calculate_columns(files: &[RenderedFile], term_width: usize) -> usize {
     if files.is_empty() {
         return 1;
     }
-
     let max_file_width = files
         .iter()
         .map(|f| f.width)
         .max()
         .unwrap_or(RenderedFile::MIN_WIDTH)
         .max(RenderedFile::MIN_WIDTH);
-
     for cols in (1..=files.len()).rev() {
         let total_width =
             cols * max_file_width + (cols.saturating_sub(1)) * RenderedFile::COLUMN_GAP;
-
         if total_width <= term_width {
             return cols;
         }
     }
-
     1
 }
 
@@ -136,7 +132,6 @@ pub fn render_grid(files: &[RenderedFile], columns: usize) {
     if files.is_empty() {
         return;
     }
-
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     write_grid(&mut out, files, columns).ok();
@@ -158,37 +153,28 @@ fn write_grid(out: &mut impl Write, files: &[RenderedFile], columns: usize) -> i
     if columns == 1 {
         return write_single_column(out, files);
     }
-
     let col_width = files
         .iter()
         .map(|f| f.width)
         .max()
         .unwrap_or(RenderedFile::MIN_WIDTH);
-
     for chunk in files.chunks(columns) {
         let max_lines = chunk.iter().map(|f| f.line_count()).max().unwrap_or(0);
-
         for row_idx in 0..max_lines {
             let mut row_output =
                 String::with_capacity(columns * (col_width + RenderedFile::COLUMN_GAP));
-
             for (col_idx, file) in chunk.iter().enumerate() {
                 let line = file.lines.get(row_idx).map(String::as_str).unwrap_or("");
-
                 let padded = pad_to_width(line, col_width);
                 row_output.push_str(&padded);
-
                 if col_idx < chunk.len() - 1 {
                     row_output.push_str(&" ".repeat(RenderedFile::COLUMN_GAP));
                 }
             }
-
             writeln!(out, "{}", row_output)?;
         }
-
         out.write_all(b"\n")?;
     }
-
     Ok(())
 }
 
@@ -212,7 +198,6 @@ fn write_single_column(out: &mut impl Write, files: &[RenderedFile]) -> io::Resu
         }
         out.write_all(b"\n")?;
     }
-
     Ok(())
 }
 
@@ -295,7 +280,6 @@ mod tests {
             lines: vec!["line1".to_string(), "line2".to_string()],
             width: 40
         };
-
         render_grid(&[file], 1);
     }
 
@@ -311,12 +295,10 @@ mod tests {
             lines: vec!["file1".to_string()],
             width: 40
         };
-
         let file2 = RenderedFile {
             lines: vec!["file2".to_string()],
             width: 40
         };
-
         render_grid(&[file1, file2], 2);
     }
 
@@ -336,12 +318,10 @@ mod tests {
             lines: vec!["test1".to_string()],
             width: 40
         };
-
         let file2 = RenderedFile {
             lines: vec!["test2".to_string()],
             width: 40
         };
-
         let mut out = Vec::new();
         write_single_column(&mut out, &[file1, file2]).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "test1\n\ntest2\n\n");
@@ -353,12 +333,10 @@ mod tests {
             lines: vec!["a1".to_string(), "a2".to_string()],
             width: 4
         };
-
         let file2 = RenderedFile {
             lines: vec!["b1".to_string()],
             width: 4
         };
-
         let mut out = Vec::new();
         write_grid(&mut out, &[file1, file2], 2).unwrap();
         let text = String::from_utf8(out).unwrap();

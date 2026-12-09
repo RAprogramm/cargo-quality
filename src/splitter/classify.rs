@@ -8,7 +8,7 @@
 use masterror::AppError;
 use proc_macro2::Span;
 use quote::quote;
-use syn::{Attribute, Field, ImplItem, Item, Meta, Safety, Type, Visibility, spanned::Spanned};
+use syn::{Attribute, Field, ImplItem, Item, Meta, Type, Visibility, spanned::Spanned};
 
 fn safety_span(safety: &syn::Safety) -> Option<Span> {
     match safety {
@@ -157,6 +157,10 @@ fn field_insert_at(field: &Field) -> usize {
 }
 
 /// Collect widening edits for the members of a struct/union/inherent-impl.
+///
+/// # Notes
+///
+/// - Inherent impl: members carry their own visibility.
 fn member_edits(item: &Item) -> Vec<AbsVisEdit> {
     let mut edits = Vec::new();
     match item {
@@ -175,7 +179,6 @@ fn member_edits(item: &Item) -> Vec<AbsVisEdit> {
             }
         }
         Item::Impl(it) if it.trait_.is_none() => {
-            // Inherent impl: members carry their own visibility.
             for member in &it.items {
                 match member {
                     ImplItem::Fn(f) => {
@@ -319,6 +322,10 @@ pub fn is_test_module(item: &Item) -> bool {
 
 /// Extract test functions from a `#[cfg(test)] mod tests` module
 /// Returns a list of (test_name, tested_item_name_hint)
+///
+/// # Notes
+///
+/// - Try to infer what item this test is for
 pub fn extract_tests_from_module(item: &Item) -> Vec<(String, String)> {
     let mut tests = Vec::new();
     if let Item::Mod(mod_item) = item {
@@ -327,7 +334,6 @@ pub fn extract_tests_from_module(item: &Item) -> Vec<(String, String)> {
                 if let Item::Fn(fn_item) = inner_item {
                     if fn_item.attrs.iter().any(|a| a.path().is_ident("test")) {
                         let test_name = fn_item.sig.ident.to_string();
-                        // Try to infer what item this test is for
                         let tested_hint = infer_tested_item(&test_name);
                         tests.push((test_name, tested_hint));
                     }
@@ -340,6 +346,10 @@ pub fn extract_tests_from_module(item: &Item) -> Vec<(String, String)> {
 
 /// Extract test function source code from a test module
 /// Returns a list of (test_name, source_code, tested_item_hint)
+///
+/// # Notes
+///
+/// - Extract source code for this test function
 pub fn extract_test_functions(item: &Item, src: &str) -> Vec<(String, String, String)> {
     let mut tests = Vec::new();
     if let Item::Mod(mod_item) = item {
@@ -349,7 +359,6 @@ pub fn extract_test_functions(item: &Item, src: &str) -> Vec<(String, String, St
                     if fn_item.attrs.iter().any(|a| a.path().is_ident("test")) {
                         let test_name = fn_item.sig.ident.to_string();
                         let tested_hint = infer_tested_item(&test_name);
-                        // Extract source code for this test function
                         let span = fn_item.span().byte_range();
                         let test_src = src[span.start..span.end].to_string();
                         tests.push((test_name, test_src, tested_hint));
@@ -370,6 +379,14 @@ fn infer_tested_item(test_name: &str) -> String {
         .to_string()
 }
 
+/// # Notes
+///
+/// - Leave these in the parent untouched: * anonymous items (`const _: T =
+///   ...;`) — can't be re-exported by name; * `_`-prefixed items —
+///   conventionally side-effect-only (e.g. compile-time assertions), so
+///   re-exporting them just yields dead `use` warnings; * raw identifiers —
+///   awkward to re-export and rare. Kept private items stay reachable from
+///   child modules via `use super::*`.
 fn named(
     vis: &Visibility,
     ident: &syn::Ident,
@@ -378,13 +395,6 @@ fn named(
     mut edits: Vec<AbsVisEdit>
 ) -> ItemClass {
     let name = ident.to_string();
-    // Leave these in the parent untouched:
-    //  * anonymous items (`const _: T = ...;`) — can't be re-exported by name;
-    //  * `_`-prefixed items — conventionally side-effect-only (e.g.
-    //    compile-time assertions), so re-exporting them just yields dead `use`
-    //    warnings;
-    //  * raw identifiers — awkward to re-export and rare.
-    // Kept private items stay reachable from child modules via `use super::*`.
     if name.starts_with('_') || name.starts_with("r#") {
         return ItemClass::Keep;
     }

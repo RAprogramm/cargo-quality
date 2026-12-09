@@ -62,16 +62,13 @@ pub fn group_imports(imports: &[&str]) -> Vec<String> {
     if imports.is_empty() {
         return Vec::new();
     }
-
     let unique: HashSet<&str> = imports.iter().copied().collect();
     let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
-
     for import in unique {
         let import_str = import
             .trim_start_matches("use ")
             .trim_end_matches(';')
             .trim();
-
         if let Some(double_colon_pos) = import_str.find("::") {
             let root = import_str[..double_colon_pos].to_string();
             let path = import_str[double_colon_pos + 2..].to_string();
@@ -83,9 +80,7 @@ pub fn group_imports(imports: &[&str]) -> Vec<String> {
                 .push(String::new());
         }
     }
-
     let mut result = Vec::with_capacity(grouped.len());
-
     for (root, mut paths) in grouped {
         if paths.len() == 1 && !paths[0].is_empty() {
             result.push(format!("use {}::{};", root, paths[0]));
@@ -93,14 +88,11 @@ pub fn group_imports(imports: &[&str]) -> Vec<String> {
             result.push(format!("use {};", root));
         } else {
             paths.sort_unstable();
-
             let common_prefix = find_common_prefix(&paths);
-
             if common_prefix.is_empty() {
                 result.push(format!("use {}::{{{}}};", root, paths.join(", ")));
             } else {
                 let prefix_with_sep = format!("{}::", common_prefix);
-
                 let suffixes: Vec<String> = paths
                     .iter()
                     .map(|p| {
@@ -113,17 +105,15 @@ pub fn group_imports(imports: &[&str]) -> Vec<String> {
                         }
                     })
                     .collect();
-
                 result.push(format!(
-                    "use {}::{}::{{{}}};",
-                    root,
-                    common_prefix,
-                    suffixes.join(", ")
+                    "use {root}::{common_prefix}::{{{suffixes}}};",
+                    root = root,
+                    common_prefix = common_prefix,
+                    suffixes = suffixes.join(", ")
                 ));
             }
         }
     }
-
     result
 }
 
@@ -180,17 +170,12 @@ pub fn find_common_prefix(paths: &[String]) -> String {
     if paths.is_empty() {
         return String::new();
     }
-
     if paths.len() == 1 {
         return String::new();
     }
-
     let parts: Vec<Vec<&str>> = paths.iter().map(|p| p.split("::").collect()).collect();
-
     let min_len = parts.iter().map(|p| p.len()).min().unwrap_or(0);
-
     let mut common = Vec::with_capacity(min_len);
-
     for i in 0..min_len {
         let first = parts[0][i];
         if parts.iter().all(|p| p[i] == first) {
@@ -199,7 +184,6 @@ pub fn find_common_prefix(paths: &[String]) -> String {
             break;
         }
     }
-
     if !common.is_empty() {
         common.join("::")
     } else {

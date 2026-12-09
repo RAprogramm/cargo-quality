@@ -96,7 +96,6 @@ impl ModRsResult {
 pub fn find_mod_rs_issues(path: &str) -> AppResult<ModRsResult> {
     let root = Path::new(path);
     let mut result = ModRsResult::new();
-
     if root.is_file() {
         if is_mod_rs(root)
             && let Some(issue) = create_issue(root)
@@ -105,7 +104,6 @@ pub fn find_mod_rs_issues(path: &str) -> AppResult<ModRsResult> {
         }
         return Ok(result);
     }
-
     collect_mod_rs_walked(path, &mut result);
     Ok(result)
 }
@@ -131,7 +129,6 @@ fn collect_mod_rs_walked(path: &str, result: &mut ModRsResult) {
         .flatten()
     {
         let entry_path = entry.path();
-
         if entry.file_type().is_some_and(|ft| ft.is_file())
             && is_mod_rs(entry_path)
             && let Some(issue) = create_issue(entry_path)
@@ -171,9 +168,7 @@ fn create_issue(path: &Path) -> Option<ModRsIssue> {
     let parent = path.parent()?;
     let module_name = parent.file_name()?.to_str()?;
     let grandparent = parent.parent()?;
-
     let suggested = grandparent.join(format!("{}.rs", module_name));
-
     Some(ModRsIssue {
         path: path.to_path_buf(),
         suggested,
@@ -225,7 +220,6 @@ pub fn fix_mod_rs(issue: &ModRsIssue) -> AppResult<()> {
         ))
         .into());
     }
-
     rename(&issue.path, &issue.suggested).map_err(IoError::from)?;
     if let Some(parent) = issue.path.parent()
         && is_directory_empty(parent)?
@@ -256,10 +250,8 @@ pub fn fix_mod_rs(issue: &ModRsIssue) -> AppResult<()> {
 pub fn fix_all_mod_rs(path: &str) -> AppResult<usize> {
     let result = find_mod_rs_issues(path)?;
     let mut applied = 0;
-
     let stderr = io::stderr();
     let mut err = BufWriter::new(stderr.lock());
-
     for issue in result.issues {
         if issue.suggested.exists() {
             writeln!(
@@ -271,13 +263,10 @@ pub fn fix_all_mod_rs(path: &str) -> AppResult<usize> {
             .map_err(IoError::from)?;
             continue;
         }
-
         fix_mod_rs(&issue)?;
         applied += 1;
     }
-
     err.flush().map_err(IoError::from)?;
-
     Ok(applied)
 }
 
@@ -308,7 +297,6 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let file = temp.path().join("lib.rs");
         write(&file, "fn main() {}").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert!(result.is_empty());
     }
@@ -320,7 +308,6 @@ mod tests {
         create_dir(&subdir).unwrap();
         let mod_rs = subdir.join("mod.rs");
         write(&mod_rs, "pub mod test;").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.issues[0].diagnostic.message.contains("analyzers"));
@@ -329,15 +316,12 @@ mod tests {
     #[test]
     fn test_find_multiple_mod_rs() {
         let temp = TempDir::new().unwrap();
-
         let dir1 = temp.path().join("foo");
         create_dir(&dir1).unwrap();
         write(dir1.join("mod.rs"), "// foo").unwrap();
-
         let dir2 = temp.path().join("bar");
         create_dir(&dir2).unwrap();
         write(dir2.join("mod.rs"), "// bar").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 2);
     }
@@ -349,12 +333,9 @@ mod tests {
         create_dir(&subdir).unwrap();
         let mod_rs = subdir.join("mod.rs");
         write(&mod_rs, "pub fn helper() {}").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 1);
-
         fix_mod_rs(&result.issues[0]).unwrap();
-
         assert!(!mod_rs.exists());
         let new_file = temp.path().join("utils.rs");
         assert!(new_file.exists());
@@ -369,10 +350,8 @@ mod tests {
         create_dir(&subdir).unwrap();
         write(subdir.join("mod.rs"), "pub mod api;").unwrap();
         write(subdir.join("api.rs"), "fn api() {}").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         fix_mod_rs(&result.issues[0]).unwrap();
-
         assert!(subdir.exists());
         assert!(subdir.join("api.rs").exists());
         assert!(temp.path().join("services.rs").exists());
@@ -381,18 +360,14 @@ mod tests {
     #[test]
     fn test_fix_all_mod_rs() {
         let temp = TempDir::new().unwrap();
-
         let dir1 = temp.path().join("module1");
         create_dir(&dir1).unwrap();
         write(dir1.join("mod.rs"), "// 1").unwrap();
-
         let dir2 = temp.path().join("module2");
         create_dir(&dir2).unwrap();
         write(dir2.join("mod.rs"), "// 2").unwrap();
-
         let fixed = fix_all_mod_rs(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(fixed, 2);
-
         assert!(temp.path().join("module1.rs").exists());
         assert!(temp.path().join("module2.rs").exists());
     }
@@ -405,7 +380,6 @@ mod tests {
         write(subdir.join("mod.rs"), "MOD CONTENT").unwrap();
         let sibling = temp.path().join("foo.rs");
         write(&sibling, "KEEP ME").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert!(fix_mod_rs(&result.issues[0]).is_err());
         assert_eq!(read_to_string(&sibling).unwrap(), "KEEP ME");
@@ -419,7 +393,6 @@ mod tests {
         create_dir(&subdir).unwrap();
         write(subdir.join("mod.rs"), "MOD CONTENT").unwrap();
         write(temp.path().join("foo.rs"), "KEEP ME").unwrap();
-
         let applied = fix_all_mod_rs(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(applied, 0);
         assert_eq!(
@@ -432,21 +405,17 @@ mod tests {
     #[test]
     fn test_scan_respects_gitignore_and_hidden_dirs() {
         let temp = TempDir::new().unwrap();
-
         create_dir(temp.path().join(".git")).unwrap();
         create_dir(temp.path().join(".git").join("h")).unwrap();
         write(temp.path().join(".git").join("h").join("mod.rs"), "x").unwrap();
-
         write(temp.path().join(".gitignore"), "target/\n").unwrap();
         create_dir(temp.path().join("target")).unwrap();
         create_dir(temp.path().join("target").join("dep")).unwrap();
         write(temp.path().join("target").join("dep").join("mod.rs"), "x").unwrap();
-
         create_dir(temp.path().join("src")).unwrap();
         let src_foo = temp.path().join("src").join("foo");
         create_dir(&src_foo).unwrap();
         write(src_foo.join("mod.rs"), "pub mod a;").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.issues[0].diagnostic.message.contains("foo"));
@@ -458,7 +427,6 @@ mod tests {
         let subdir = temp.path().join("handlers");
         create_dir(&subdir).unwrap();
         write(subdir.join("mod.rs"), "").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert!(result.issues[0].diagnostic.message.contains("handlers.rs"));
         assert!(
@@ -475,7 +443,6 @@ mod tests {
         let subdir = temp.path().join("core");
         create_dir(&subdir).unwrap();
         write(subdir.join("mod.rs"), "").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.issues[0].suggested, temp.path().join("core.rs"));
     }
@@ -488,7 +455,6 @@ mod tests {
         create_dir(&level1).unwrap();
         create_dir(&level2).unwrap();
         write(level2.join("mod.rs"), "// nested").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.issues[0].diagnostic.message.contains("level2"));
@@ -502,7 +468,6 @@ mod tests {
         create_dir(&subdir).unwrap();
         let mod_rs = subdir.join("mod.rs");
         write(&mod_rs, "").unwrap();
-
         let result = find_mod_rs_issues(mod_rs.to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 1);
     }
@@ -512,7 +477,6 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let file = temp.path().join("lib.rs");
         write(&file, "fn main() {}").unwrap();
-
         let result = find_mod_rs_issues(file.to_str().unwrap()).unwrap();
         assert!(result.is_empty());
     }
@@ -523,7 +487,6 @@ mod tests {
         let subdir = temp.path().join("pos");
         create_dir(&subdir).unwrap();
         write(subdir.join("mod.rs"), "").unwrap();
-
         let result = find_mod_rs_issues(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.issues[0].diagnostic.line, 1);
         assert_eq!(result.issues[0].diagnostic.column, 1);

@@ -35,11 +35,9 @@ use crate::{error::IoError, fixer::apply_suggestions};
 /// Returns an error if reading or writing a file fails.
 pub fn apply_diff(result: &DiffResult) -> AppResult<usize> {
     let mut applied = 0;
-
     for file in &result.files {
         applied += apply_file(file)?;
     }
-
     Ok(applied)
 }
 
@@ -56,10 +54,8 @@ fn apply_file(file: &FileDiff) -> AppResult<usize> {
     if file.entries.is_empty() {
         return Ok(0);
     }
-
     let content = fs::read_to_string(&file.path).map_err(IoError::from)?;
     let lines: Vec<&str> = content.lines().collect();
-
     let mut suggestions = Vec::new();
     for entry in &file.entries {
         let idx = entry.line.saturating_sub(1);
@@ -70,14 +66,11 @@ fn apply_file(file: &FileDiff) -> AppResult<usize> {
             suggestions.push(entry.suggestion.clone());
         }
     }
-
     if suggestions.is_empty() {
         return Ok(0);
     }
-
     let updated = apply_suggestions(&content, &suggestions);
     fs::write(&file.path, updated).map_err(IoError::from)?;
-
     Ok(suggestions.len())
 }
 
@@ -107,10 +100,8 @@ mod tests {
             "//! Module doc\n\nfn main() {\n    // note\n    let x = std::fs::read_to_string(\"f\");\n}\n"
         )
         .unwrap();
-
         let applied = apply_diff(&diff_for(&path)).unwrap();
         assert_eq!(applied, 3, "path rewrite, comment removal, notes insertion");
-
         let output = fs::read_to_string(&path).unwrap();
         assert!(output.contains("use std::fs::read_to_string;"));
         assert!(output.contains("let x = read_to_string(\"f\");"));
@@ -130,10 +121,8 @@ mod tests {
             "fn main() {\n    let a = std::fs::read_to_string(\"a\");\n    let b = std::fs::read_to_string(\"b\");\n}\n"
         )
         .unwrap();
-
         let applied = apply_diff(&diff_for(&path)).unwrap();
         assert_eq!(applied, 2);
-
         let output = fs::read_to_string(&path).unwrap();
         assert_eq!(output.matches("use std::fs::read_to_string;").count(), 1);
     }
@@ -147,14 +136,12 @@ mod tests {
             "fn main() {\n    let a = std::fs::read(\"x\");\n    let b = crate::helpers::read(\"y\");\n}\n"
         )
         .unwrap();
-
         let result = diff_for(&path);
         assert_eq!(
             result.total_changes(),
             0,
             "colliding reads produce no changes"
         );
-
         let applied = apply_diff(&result).unwrap();
         assert_eq!(applied, 0);
         assert!(
@@ -173,10 +160,8 @@ mod tests {
             "fn main() {\n    let x = std::fs::read_to_string(\"f\");\n}\n"
         )
         .unwrap();
-
         let result = diff_for(&path);
         fs::write(&path, "fn main() {\n    let y = 1;\n}\n").unwrap();
-
         let applied = apply_diff(&result).unwrap();
         assert_eq!(applied, 0, "stale entry is skipped");
         assert!(fs::read_to_string(&path).unwrap().contains("let y = 1;"));

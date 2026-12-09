@@ -115,30 +115,30 @@ fn write_summary(out: &mut impl Write, result: &DiffResult, color: bool) -> io::
     } else {
         out.write_all(b"\nDIFF SUMMARY\n\n")?;
     }
-
     for file in &result.files {
         if color {
             writeln!(out, "{}:", file.path.cyan().bold())?;
         } else {
             writeln!(out, "{}:", file.path)?;
         }
-
         let mut analyzer_counts = HashMap::new();
         for entry in &file.entries {
             *analyzer_counts.entry(&entry.analyzer).or_insert(0) += 1;
         }
-
         for (analyzer, count) in analyzer_counts {
             let noun = if count == 1 { "issue" } else { "issues" };
             if color {
-                writeln!(out, "  {}: {} {}", analyzer.green(), count, noun)?;
+                writeln!(
+                    out,
+                    "  {analyzer}: {count} {noun}",
+                    analyzer = analyzer.green()
+                )?;
             } else {
-                writeln!(out, "  {}: {} {}", analyzer, count, noun)?;
+                writeln!(out, "  {analyzer}: {count} {noun}")?;
             }
         }
         out.write_all(b"\n")?;
     }
-
     write_totals(out, result, color)
 }
 
@@ -159,7 +159,6 @@ fn write_totals(out: &mut impl Write, result: &DiffResult, color: bool) -> io::R
         result.total_changes(),
         result.total_files()
     );
-
     if color {
         writeln!(out, "{}", summary.yellow().bold())
     } else {
@@ -201,41 +200,33 @@ fn write_totals(out: &mut impl Write, result: &DiffResult, color: bool) -> io::R
 pub fn show_full(result: &DiffResult, color: bool) {
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-
     if color {
         writeln!(out, "\n{}\n", "DIFF OUTPUT".bold()).ok();
     } else {
         out.write_all(b"\nDIFF OUTPUT\n\n").ok();
     }
-
     let term_width = terminal_size()
         .map(|(Width(w), _)| w as usize)
         .unwrap_or(80);
-
     let rendered: Vec<_> = result
         .files
         .iter()
         .map(|f| render_file_block(f, color))
         .collect();
-
     let columns = calculate_columns(&rendered, term_width);
-
     if columns > 1 {
         let layout_info = format!(
             "Layout: {} columns (terminal width: {})",
             columns, term_width
         );
-
         if color {
             writeln!(out, "{}\n", layout_info.dimmed()).ok();
         } else {
             writeln!(out, "{}\n", layout_info).ok();
         }
     }
-
     out.flush().ok();
     render_grid(&rendered, columns);
-
     write_totals(&mut out, result, color).ok();
     out.flush().ok();
 }
@@ -276,10 +267,8 @@ pub fn show_full(result: &DiffResult, color: bool) {
 pub fn show_interactive(result: &DiffResult, color: bool) -> AppResult<DiffResult> {
     let mut selected = DiffResult::new();
     let mut apply_all = false;
-
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-
     if color {
         writeln!(out, "\n{}\n", "INTERACTIVE DIFF".bold()).map_err(IoError::from)?;
         writeln!(out, "{}", "Commands: y=yes, n=no, a=all, q=quit\n".dimmed())
@@ -288,7 +277,6 @@ pub fn show_interactive(result: &DiffResult, color: bool) -> AppResult<DiffResul
         out.write_all(b"\nINTERACTIVE DIFF\n\nCommands: y=yes, n=no, a=all, q=quit\n\n")
             .map_err(IoError::from)?;
     }
-
     for file in &result.files {
         if color {
             writeln!(out, "{}", format!("File: {}", file.path).cyan().bold())
@@ -297,23 +285,17 @@ pub fn show_interactive(result: &DiffResult, color: bool) -> AppResult<DiffResul
             writeln!(out, "File: {}", file.path).map_err(IoError::from)?;
         }
         out.write_all(b"\n").map_err(IoError::from)?;
-
         let mut file_selected = FileDiff::new(file.path.clone());
-
         for (idx, entry) in file.entries.iter().enumerate() {
             write_entry(&mut out, idx, file.entries.len(), entry, color).map_err(IoError::from)?;
-
             if apply_all {
                 file_selected.add_entry(entry.clone());
                 continue;
             }
-
             write!(out, "{}", "Apply this fix? [y/n/a/q]: ".bold()).map_err(IoError::from)?;
             out.flush().map_err(IoError::from)?;
-
             let mut input = String::new();
             io::stdin().read_line(&mut input).map_err(IoError::from)?;
-
             match input.trim().to_lowercase().as_str() {
                 "y" | "yes" => {
                     file_selected.add_entry(entry.clone());
@@ -341,13 +323,10 @@ pub fn show_interactive(result: &DiffResult, color: bool) -> AppResult<DiffResul
             }
             out.write_all(b"\n").map_err(IoError::from)?;
         }
-
         selected.add_file(file_selected);
     }
-
     write_selected_total(&mut out, &selected).map_err(IoError::from)?;
     out.flush().map_err(IoError::from)?;
-
     Ok(selected)
 }
 
@@ -372,30 +351,49 @@ fn write_entry(
     color: bool
 ) -> io::Result<()> {
     if color {
+        let index = format_args!("[{}/{}]", idx + 1, total);
+        let analyzer = &entry.analyzer;
         writeln!(
             out,
-            "{} {}",
-            format!("[{}/{}]", idx + 1, total).yellow(),
-            entry.analyzer.green()
+            "{index} {analyzer}",
+            index = index.yellow(),
+            analyzer = analyzer.green()
         )?;
-        writeln!(out, "{}", format!("Line {}:", entry.line).dimmed())?;
-        writeln!(out, "{}", format!("- {}", entry.preview.original).red())?;
-
+        writeln!(
+            out,
+            "{line}",
+            line = format_args!("Line {}:", entry.line).dimmed()
+        )?;
+        writeln!(
+            out,
+            "- {original}",
+            original = format_args!("- {}", entry.preview.original).red()
+        )?;
         if let Some(import) = &entry.suggestion.import {
-            writeln!(out, "{}", format!("+ {}", import.statement).green())?;
+            writeln!(
+                out,
+                "+ {import}",
+                import = format_args!("+ {}", import.statement).green()
+            )?;
         }
-
-        writeln!(out, "{}", format!("+ {}", entry.preview.modified).green())?;
+        writeln!(
+            out,
+            "+ {modified}",
+            modified = format_args!("+ {}", entry.preview.modified).green()
+        )?;
     } else {
-        writeln!(out, "[{}/{}] {}", idx + 1, total, entry.analyzer)?;
-        writeln!(out, "Line {}:", entry.line)?;
-        writeln!(out, "- {}", entry.preview.original)?;
-
+        writeln!(
+            out,
+            "{index} {analyzer}",
+            index = format_args!("[{}/{}]", idx + 1, total),
+            analyzer = entry.analyzer
+        )?;
+        writeln!(out, "Line {line}:", line = entry.line)?;
+        writeln!(out, "- {original}", original = entry.preview.original)?;
         if let Some(import) = &entry.suggestion.import {
-            writeln!(out, "+ {}", import.statement)?;
+            writeln!(out, "+ {import}", import = import.statement)?;
         }
-
-        writeln!(out, "+ {}", entry.preview.modified)?;
+        writeln!(out, "+ {modified}", modified = entry.preview.modified)?;
     }
     out.write_all(b"\n")
 }
@@ -447,7 +445,6 @@ mod tests {
     fn test_show_summary_with_data() {
         let mut result = DiffResult::new();
         let mut file = FileDiff::new("test.rs".to_string());
-
         file.add_entry(DiffEntry {
             line:       1,
             analyzer:   "test".to_string(),
@@ -461,7 +458,6 @@ mod tests {
                 import: None
             }
         });
-
         result.add_file(file);
         show_summary(&result, false);
     }
@@ -470,7 +466,6 @@ mod tests {
     fn test_show_full_with_data() {
         let mut result = DiffResult::new();
         let mut file = FileDiff::new("test.rs".to_string());
-
         file.add_entry(DiffEntry {
             line:       10,
             analyzer:   "test".to_string(),
@@ -484,7 +479,6 @@ mod tests {
                 import: None
             }
         });
-
         result.add_file(file);
         show_full(&result, false);
     }
