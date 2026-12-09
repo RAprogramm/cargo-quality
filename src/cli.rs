@@ -131,8 +131,7 @@ pub enum Command {
 
     /// Split large Rust files into submodules
     Split {
-        /// Path to analyze (default: current directory)
-        #[arg(default_value = ".")]
+        /// Path to file or directory to analyze
         path: String,
 
         /// Maximum lines per module file

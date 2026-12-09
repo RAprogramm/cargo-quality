@@ -87,7 +87,7 @@ use cargo_quality::{
     report::{GlobalReport, Report},
     splitter::{SplitConfig, dry_run, split_file, split_recursive}
 };
-use masterror::AppResult;
+use masterror::{AppError, AppResult};
 
 mod help;
 
@@ -817,6 +817,9 @@ fn run_split(
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     let path_buf = Path::new(path);
+    if path_buf.is_dir() && !recursive {
+        return Err(AppError::internal("Path is a directory. Use --recursive to split all files in a directory, or specify a single file.".to_string()));
+    }
     if dry_run_flag {
         if recursive {
             writeln!(out, "Dry run: would recursively split files in {}", path)
@@ -915,10 +918,7 @@ fn run_lines(
     include_blanks: bool,
     output_format: &str
 ) -> AppResult<()> {
-    use std::{
-        io::{self, BufWriter, Write},
-        path::Path
-    };
+    use std::path::Path;
 
     use cargo_quality::file_utils::collect_rust_files;
     let config = PureCodeConfig {
