@@ -60,11 +60,32 @@ pub const DEFAULT_DRY_RUN: bool = false;
 /// Default pure lines setting.
 pub const DEFAULT_USE_PURE_LINES: bool = false;
 
+/// Default maximum lines per individual item before considering split.
+pub const DEFAULT_MAX_ITEM_LINES: usize = 300;
+
+/// Default minimum items per module to avoid tiny files.
+pub const DEFAULT_MIN_ITEMS_PER_MODULE: usize = 2;
+
+/// Default module name template.
+pub const DEFAULT_MODULE_NAME_TEMPLATE: &str = "{type}_{kind}";
+
+/// Default keep-together patterns (regex).
+pub const DEFAULT_KEEP_TOGETHER: &[&str] = &[];
+
+/// Default exclude patterns (regex).
+pub const DEFAULT_EXCLUDE_PATTERNS: &[&str] = &[];
+
 /// String representation of DEFAULT_MAX_LINES for clap.
 pub const DEFAULT_MAX_LINES_STR: &str = "1000";
 
 /// String representation of DEFAULT_MAX_IMPL_LINES for clap.
 pub const DEFAULT_MAX_IMPL_LINES_STR: &str = "500";
+
+/// String representation of DEFAULT_MAX_ITEM_LINES for clap.
+pub const DEFAULT_MAX_ITEM_LINES_STR: &str = "300";
+
+/// String representation of DEFAULT_MIN_ITEMS_PER_MODULE for clap.
+pub const DEFAULT_MIN_ITEMS_PER_MODULE_STR: &str = "2";
 
 /// String representation of DEFAULT_SNAKE_CASE for clap.
 pub const DEFAULT_SNAKE_CASE_STR: &str = "true";
