@@ -33,7 +33,7 @@ pub mod preview;
 pub mod render;
 pub mod verify;
 
-pub use crate::splitter::{config::SplitConfig, verify::Applied};
+pub use crate::splitter::{config::SplitConfig, render::diff_plan, verify::Applied};
 use crate::{
     error::IoError,
     splitter::{

@@ -235,6 +235,78 @@ pub fn unique_stem(stem: &str, reserved: &mut std::collections::BTreeSet<String>
     }
 }
 
+/// Generate a unified diff showing what changes would be made by the split
+/// plan. Returns a string containing the diff for the parent file and each
+/// child file.
+pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfig) -> String {
+    use std::fs::read_to_string;
+
+    use crate::splitter::render::render_child;
+
+    let mut diff_output = String::new();
+
+    // Diff for parent file
+    let original_parent = read_to_string(&plan.source_path).unwrap_or_default();
+    let new_parent = &plan.parent_contents;
+    diff_output.push_str(&unified_diff(
+        &plan.source_path.to_string_lossy(),
+        "original",
+        &original_parent,
+        "split",
+        new_parent
+    ));
+
+    // Diff for each child file (new files)
+    for file in &plan.files {
+        let child_path = child_path(plan, &file.stem);
+        let new_child = render_child(plan, file);
+        diff_output.push_str(&unified_diff(
+            &child_path.to_string_lossy(),
+            "/dev/null",
+            "",
+            "new",
+            &new_child
+        ));
+    }
+
+    diff_output
+}
+
+/// Generate a simple unified diff between two strings.
+fn unified_diff(path: &str, old_label: &str, old: &str, new_label: &str, new: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    writeln!(out, "--- {}/{}", path, old_label).ok();
+    writeln!(out, "+++ {}/{}", path, new_label).ok();
+
+    let old_lines: Vec<&str> = old.lines().collect();
+    let new_lines: Vec<&str> = new.lines().collect();
+
+    // Simple line-by-line diff (not optimal but works for display)
+    let max_len = old_lines.len().max(new_lines.len());
+    for i in 0..max_len {
+        let old_line = old_lines.get(i);
+        let new_line = new_lines.get(i);
+        match (old_line, new_line) {
+            (Some(o), Some(n)) if o == n => {
+                writeln!(out, " {}", o).ok();
+            }
+            (Some(o), Some(n)) => {
+                writeln!(out, "-{}", o).ok();
+                writeln!(out, "+{}", n).ok();
+            }
+            (Some(o), None) => {
+                writeln!(out, "-{}", o).ok();
+            }
+            (None, Some(n)) => {
+                writeln!(out, "+{}", n).ok();
+            }
+            (None, None) => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
