@@ -50,11 +50,13 @@ fn apply_vis_edits(text: &str, edits: &[crate::splitter::classify::VisEdit]) -> 
 /// - Collapse 3+ consecutive blank lines that deletions may leave behind.
 /// - Module declarations, sorted for determinism.
 /// - Re-exports, grouped per file in original item order.
+/// - Add #[macro_export] to macros used by moved items.
 pub fn build_parent(
     src: &str,
     delete_ranges: &mut [(usize, usize)],
     files: &[GroupFile],
-    moved: &[MovedItem]
+    moved: &[MovedItem],
+    macros_to_export: &[String]
 ) -> String {
     let mut body = src.to_string();
     delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
@@ -66,6 +68,7 @@ pub fn build_parent(
         body.replace_range(s..e2, "");
     }
     let body = collapse_blank_lines(&body);
+    let body = add_macro_export_attrs(&body, macros_to_export);
     let mut out = body.trim_end().to_string();
     out.push('\n');
     out.push('\n');
@@ -89,6 +92,46 @@ pub fn build_parent(
     if any_reexport {
         out.push('\n');
         out.push_str(&reexport_block);
+    }
+    out
+}
+
+/// Add #[macro_export] attribute to macro_rules! definitions that are used by
+/// moved items.
+fn add_macro_export_attrs(src: &str, macros_to_export: &[String]) -> String {
+    if macros_to_export.is_empty() {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len() + macros_to_export.len() * 20);
+    let lines: Vec<&str> = src.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("macro_rules!") {
+            // Check if this macro is in the export list
+            for macro_name in macros_to_export {
+                if trimmed.starts_with(&format!("macro_rules! {macro_name} "))
+                    || trimmed == format!("macro_rules! {macro_name}")
+                {
+                    // Add #[macro_export] before this line
+                    // Check if there's already an attribute
+                    let mut has_attr = false;
+                    if i > 0 {
+                        let prev = lines[i - 1].trim();
+                        if prev.starts_with("#[") {
+                            has_attr = true;
+                        }
+                    }
+                    if !has_attr {
+                        out.push_str("#[macro_export]\n");
+                    }
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+        i += 1;
     }
     out
 }
@@ -228,11 +271,11 @@ mod tests {
     #[test]
     fn test_render_child() {
         let plan = SplitPlan {
-            source_path:     PathBuf::from("src/foo.rs"),
-            layout:          crate::splitter::plan::Layout::Adjacent,
-            out_dir:         PathBuf::from("src/foo"),
-            parent_contents: String::new(),
-            moved:           vec![MovedItem {
+            source_path:      PathBuf::from("src/foo.rs"),
+            layout:           crate::splitter::plan::Layout::Adjacent,
+            out_dir:          PathBuf::from("src/foo"),
+            parent_contents:  String::new(),
+            moved:            vec![MovedItem {
                 group:           "foo".into(),
                 leading_comment: "/// Doc comment\n".into(),
                 text:            "pub struct Foo { bar: i32 }".into(),
@@ -244,10 +287,11 @@ mod tests {
                 }),
                 order:           0
             }],
-            files:           vec![GroupFile {
+            files:            vec![GroupFile {
                 stem:         "foo".into(),
                 item_indices: vec![0]
-            }]
+            }],
+            macros_to_export: Vec::new()
         };
         let child = render_child(&plan, &plan.files[0]);
         assert!(child.contains("#[allow(unused_imports)]"));

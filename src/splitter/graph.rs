@@ -283,6 +283,16 @@ impl<'ast> Visit<'ast> for GraphVisitor<'_> {
         visit::visit_expr_method_call(self, call);
     }
 
+    fn visit_expr_macro(&mut self, mac: &'ast syn::ExprMacro) {
+        let name = mac.mac.path.segments.last().map(|s| s.ident.to_string());
+        if let Some(name) = name {
+            if let Some(to_id) = self.graph.get_id(&name) {
+                self.graph.add_edge(self.from_id, to_id, DepKind::Call);
+            }
+        }
+        visit::visit_expr_macro(self, mac);
+    }
+
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         if let Some(seg) = path.path.segments.last() {
             let name = seg.ident.to_string();

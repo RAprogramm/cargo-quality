@@ -12,7 +12,7 @@ use std::{
 };
 
 use masterror::AppError;
-use syn::spanned::Spanned;
+use syn::{Item, spanned::Spanned};
 
 use crate::{
     error::ParseError,
@@ -23,7 +23,7 @@ use crate::{
         },
         cluster::{ClusterConfig, cluster_items},
         config::SplitConfig,
-        graph::{build_graph, type_base_ident},
+        graph::{ItemId, build_graph, type_base_ident},
         render::{build_parent, leading_comment_start, unique_stem}
     }
 };
@@ -58,12 +58,15 @@ pub struct GroupFile {
 /// Complete split plan.
 #[derive(Debug, Clone)]
 pub struct SplitPlan {
-    pub source_path:     PathBuf,
-    pub layout:          Layout,
-    pub out_dir:         PathBuf,
-    pub parent_contents: String,
-    pub moved:           Vec<MovedItem>,
-    pub files:           Vec<GroupFile>
+    pub source_path:      PathBuf,
+    pub layout:           Layout,
+    pub out_dir:          PathBuf,
+    pub parent_contents:  String,
+    pub moved:            Vec<MovedItem>,
+    pub files:            Vec<GroupFile>,
+    /// Names of macro_rules! definitions that are used by moved items
+    /// and need #[macro_export] added.
+    pub macros_to_export: Vec<String>
 }
 
 /// Determine how the file owns its submodules.
@@ -127,6 +130,34 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         item_classes.push(class);
     }
     let graph = build_graph(&file.items)?;
+
+    // Collect macro definitions and find which are used by moved items.
+    let mut macro_names: HashMap<String, ItemId> = HashMap::new();
+    for (idx, item) in file.items.iter().enumerate() {
+        if let Item::Macro(mac) = item {
+            if let Some(ident) = &mac.ident {
+                macro_names.insert(ident.to_string(), ItemId(idx));
+            }
+        }
+    }
+    let mut macros_to_export = Vec::new();
+    for (idx, class) in item_classes.iter().enumerate() {
+        if let ItemClass::Move(_) = class {
+            let from_id = ItemId(idx);
+            for edge in graph.outgoing(from_id) {
+                if let Some(macro_name) = macro_names
+                    .iter()
+                    .find(|&(_, &id)| id == edge.to)
+                    .map(|(n, _)| n)
+                {
+                    if !macros_to_export.contains(macro_name) {
+                        macros_to_export.push(macro_name.clone());
+                    }
+                }
+            }
+        }
+    }
+
     let cluster_config = ClusterConfig::from_split_config(config);
     let groups = cluster_items(&item_classes, &item_infos, &graph, &cluster_config);
     let mut reserved = reserved_names(path, &out_dir, layout, &file);
@@ -255,14 +286,15 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             item_indices
         });
     }
-    let parent_contents = build_parent(src, &mut delete_ranges, &files, &moved);
+    let parent_contents = build_parent(src, &mut delete_ranges, &files, &moved, &macros_to_export);
     Ok(SplitPlan {
         source_path: path.to_path_buf(),
         layout,
         out_dir,
         parent_contents,
         moved,
-        files
+        files,
+        macros_to_export
     })
 }
 

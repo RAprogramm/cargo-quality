@@ -259,15 +259,16 @@ mod tests {
     /// Build a plan that writes a single child file with the given stem.
     fn manual_plan(source_path: &Path, out_dir: &Path, stem: &str) -> SplitPlan {
         SplitPlan {
-            source_path:     source_path.to_path_buf(),
-            layout:          Layout::Adjacent,
-            out_dir:         out_dir.to_path_buf(),
-            parent_contents: "// rewritten\n".to_string(),
-            moved:           Vec::new(),
-            files:           vec![GroupFile {
+            source_path:      source_path.to_path_buf(),
+            layout:           Layout::Adjacent,
+            out_dir:          out_dir.to_path_buf(),
+            parent_contents:  "// rewritten\n".to_string(),
+            moved:            Vec::new(),
+            files:            vec![GroupFile {
                 stem:         stem.to_string(),
                 item_indices: Vec::new()
-            }]
+            }],
+            macros_to_export: Vec::new()
         }
     }
 
