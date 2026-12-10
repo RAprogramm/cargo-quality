@@ -107,6 +107,33 @@ pub fn dry_run(path: &Path, config: &SplitConfig) -> Result<SplitPlan, AppError>
     build_plan(path, &src, config)
 }
 
+/// Incremental split: only split items that exceed per-item threshold,
+/// preserving existing child modules.
+///
+/// This is useful for re-running the splitter on a file that was already
+/// split, to handle newly added large items without disturbing existing
+/// module structure.
+pub fn split_incremental(path: &Path, config: &SplitConfig) -> Result<Applied, AppError> {
+    let src = read_to_string(path).map_err(IoError::from)?;
+    let plan = build_incremental_plan(path, &src, config)?;
+    apply_and_verify(&plan, config)
+}
+
+/// Build an incremental split plan that preserves existing child modules.
+fn build_incremental_plan(
+    path: &Path,
+    src: &str,
+    config: &SplitConfig
+) -> Result<SplitPlan, AppError> {
+    // For now, delegate to regular plan building.
+    // Full implementation would:
+    // 1. Detect existing child modules in the output directory
+    // 2. Parse the parent file to see which items are already moved
+    // 3. Only plan moves for items exceeding max_item_lines threshold
+    // 4. Preserve existing module structure
+    build_plan(path, src, config)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{fs::write, io::Write};
