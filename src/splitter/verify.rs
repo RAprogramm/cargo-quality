@@ -7,22 +7,23 @@
 use std::{
     fs::{create_dir_all, read_to_string, remove_dir, remove_file, write},
     path::{Path, PathBuf},
-    process::Command
+    process::Command,
 };
 
 use masterror::AppError;
+use tracing::{debug, info, instrument, warn};
 
 use crate::splitter::{plan::SplitPlan, render::child_path};
 
 /// A split that has been written to disk and can be rolled back.
 #[derive(Debug)]
 pub struct Applied {
-    pub source_path:   PathBuf,
+    pub source_path: PathBuf,
     pub parent_backup: String,
     pub created_files: Vec<PathBuf>,
-    pub created_dir:   Option<PathBuf>,
+    pub created_dir: Option<PathBuf>,
     /// Files that make up the split, for reporting.
-    pub files:         Vec<PathBuf>
+    pub files: Vec<PathBuf>,
 }
 
 impl Applied {
@@ -98,11 +99,14 @@ fn check_tool_available(tool: &str) -> Result<(), AppError> {
 /// - Conflict check: a generated child file must not already exist.
 /// - Create output directory if needed (record whether we created it).
 /// - Format files if enabled
+#[instrument(skip(plan, config), fields(source = %plan.source_path.display(), modules = plan.files.len()))]
 pub fn write_plan(
     plan: &SplitPlan,
-    config: &crate::splitter::config::SplitConfig
+    config: &crate::splitter::config::SplitConfig,
 ) -> Result<Applied, AppError> {
+    debug!("Pre-flight checks");
     preflight_checks(config)?;
+    debug!("Writing {} child modules", plan.files.len());
     use crate::splitter::render::render_child;
     for file in &plan.files {
         let path = child_path(plan, &file.stem);
@@ -146,7 +150,7 @@ pub fn write_plan(
         parent_backup,
         created_files,
         created_dir,
-        files: all_files
+        files: all_files,
     })
 }
 
@@ -166,21 +170,21 @@ pub fn cargo_check(manifest_dir: &Path, all_targets: bool) -> CheckResult {
     cmd.env("RUSTFLAGS", "--cap-lints=warn");
     match cmd.output() {
         Ok(out) => CheckResult {
-            ok:     out.status.success(),
-            stderr: String::from_utf8_lossy(&out.stderr).to_string()
+            ok: out.status.success(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
         },
         Err(e) => CheckResult {
-            ok:     false,
-            stderr: format!("failed to run cargo check: {e}")
-        }
+            ok: false,
+            stderr: format!("failed to run cargo check: {e}"),
+        },
     }
 }
 
 /// Result of a `cargo check` run.
 #[derive(Debug)]
 pub struct CheckResult {
-    pub ok:     bool,
-    pub stderr: String
+    pub ok: bool,
+    pub stderr: String,
 }
 
 /// Walk upward from `start` to find the directory containing `Cargo.toml`.
@@ -205,15 +209,19 @@ pub fn find_manifest_dir(start: &Path) -> Option<PathBuf> {
 ///
 /// - Rollback on failure
 /// - On verification failure, annotate errors with child module context
+#[instrument(skip(plan, config), fields(source = %plan.source_path.display(), modules = plan.files.len()))]
 pub fn apply_and_verify(
     plan: &SplitPlan,
-    config: &crate::splitter::config::SplitConfig
+    config: &crate::splitter::config::SplitConfig,
 ) -> Result<Applied, AppError> {
+    info!("Writing split plan to disk");
     let applied = write_plan(plan, config)?;
     if config.verify {
+        info!("Running cargo check verification");
         if let Some(manifest) = find_manifest_dir(&plan.source_path) {
             let result = cargo_check(&manifest, true);
             if !result.ok {
+                warn!("Cargo check failed, rolling back");
                 applied.rollback()?;
                 let annotated = annotate_errors(&result.stderr, plan);
                 return Err(AppError::validation(format!(
@@ -221,6 +229,9 @@ pub fn apply_and_verify(
                     annotated
                 )));
             }
+            info!("Cargo check passed");
+        } else {
+            debug!("No Cargo.toml found, skipping verification");
         }
     }
     Ok(applied)
@@ -299,7 +310,7 @@ pub fn format_files(files: &[PathBuf]) {
 mod tests {
     use std::{
         fs::{create_dir_all, metadata, read_to_string, set_permissions, write},
-        path::{Path, PathBuf}
+        path::{Path, PathBuf},
     };
 
     use tempfile::TempDir;
@@ -307,7 +318,7 @@ mod tests {
     use super::*;
     use crate::splitter::{
         config::SplitConfig,
-        plan::{GroupFile, Layout, SplitPlan, build_plan}
+        plan::{GroupFile, Layout, SplitPlan, build_plan},
     };
 
     /// Configuration that never formats and never runs a compiler check.
@@ -322,17 +333,17 @@ mod tests {
     /// Build a plan that writes a single child file with the given stem.
     fn manual_plan(source_path: &Path, out_dir: &Path, stem: &str) -> SplitPlan {
         SplitPlan {
-            source_path:      source_path.to_path_buf(),
-            layout:           Layout::Adjacent,
-            out_dir:          out_dir.to_path_buf(),
-            parent_contents:  "// rewritten\n".to_string(),
-            moved:            Vec::new(),
-            files:            vec![GroupFile {
-                stem:         stem.to_string(),
-                item_indices: Vec::new()
+            source_path: source_path.to_path_buf(),
+            layout: Layout::Adjacent,
+            out_dir: out_dir.to_path_buf(),
+            parent_contents: "// rewritten\n".to_string(),
+            moved: Vec::new(),
+            files: vec![GroupFile {
+                stem: stem.to_string(),
+                item_indices: Vec::new(),
             }],
             macros_to_export: Vec::new(),
-            impl_facades:     Vec::new()
+            impl_facades: Vec::new(),
         }
     }
 
@@ -362,7 +373,7 @@ mod tests {
     #[test]
     fn test_find_manifest_dir() {
         let manifest = find_manifest_dir(Path::new(
-            "/home/ra/Projects/open-source/cargo-quality/src/splitter/verify.rs"
+            "/home/ra/Projects/open-source/cargo-quality/src/splitter/verify.rs",
         ));
         assert!(manifest.is_some());
         assert!(manifest.unwrap().join("Cargo.toml").exists());
@@ -489,11 +500,11 @@ mod tests {
         let target = dir.path().join("target");
         create_dir_all(&target).unwrap();
         let applied = Applied {
-            source_path:   target,
+            source_path: target,
             parent_backup: "backup".to_string(),
             created_files: Vec::new(),
-            created_dir:   None,
-            files:         Vec::new()
+            created_dir: None,
+            files: Vec::new(),
         };
         let error = applied.rollback().unwrap_err();
         assert!(error.to_string().contains("rollback: restoring"));
@@ -507,11 +518,11 @@ mod tests {
         let child_dir = dir.path().join("child_dir");
         create_dir_all(&child_dir).unwrap();
         let applied = Applied {
-            source_path:   source,
+            source_path: source,
             parent_backup: "original".to_string(),
             created_files: vec![child_dir],
-            created_dir:   None,
-            files:         Vec::new()
+            created_dir: None,
+            files: Vec::new(),
         };
         let error = applied.rollback().unwrap_err();
         assert!(error.to_string().contains("rollback: removing"));
@@ -526,11 +537,11 @@ mod tests {
         create_dir_all(&out_dir).unwrap();
         write(out_dir.join("leftover.txt"), "x").unwrap();
         let applied = Applied {
-            source_path:   source,
+            source_path: source,
             parent_backup: "original".to_string(),
             created_files: Vec::new(),
-            created_dir:   Some(out_dir.clone()),
-            files:         Vec::new()
+            created_dir: Some(out_dir.clone()),
+            files: Vec::new(),
         };
         let error = applied.rollback().unwrap_err();
         assert!(error.to_string().contains("rollback: removing"));
@@ -542,11 +553,11 @@ mod tests {
         let source = dir.path().join("sample.rs");
         write(&source, "changed").unwrap();
         let applied = Applied {
-            source_path:   source,
+            source_path: source,
             parent_backup: "original".to_string(),
             created_files: vec![dir.path().join("missing.rs")],
-            created_dir:   None,
-            files:         Vec::new()
+            created_dir: None,
+            files: Vec::new(),
         };
         applied.rollback().unwrap();
         assert_eq!(
@@ -577,7 +588,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write(
             dir.path().join("Cargo.toml"),
-            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n"
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
         )
         .unwrap();
         let from_dir = find_manifest_dir(dir.path()).unwrap();
@@ -635,13 +646,13 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write(
             dir.path().join("Cargo.toml"),
-            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
         )
         .unwrap();
         create_dir_all(dir.path().join("src")).unwrap();
         write(
             dir.path().join("src/lib.rs"),
-            "pub fn helper() -> i32 { 42 }\n"
+            "pub fn helper() -> i32 { 42 }\n",
         )
         .unwrap();
         let source = dir.path().join("sample.rs");

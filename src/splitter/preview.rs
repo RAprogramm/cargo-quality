@@ -11,7 +11,7 @@
 use std::{
     fmt,
     fs::read_to_string,
-    path::{Path, PathBuf}
+    path::{Path, PathBuf},
 };
 
 use ignore::WalkBuilder;
@@ -24,42 +24,42 @@ use crate::{
         config::SplitConfig,
         plan::{SplitPlan, build_plan},
         render::{child_path, render_child},
-        verify::{Applied, apply_and_verify}
-    }
+        verify::{Applied, apply_and_verify},
+    },
 };
 
 /// Planned child module with its rendered size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModulePreview {
     /// Path of the module file that would be created.
-    pub path:       PathBuf,
+    pub path: PathBuf,
     /// Number of top-level items moved into the module.
     pub item_count: usize,
     /// Number of lines in the rendered module contents.
-    pub line_count: usize
+    pub line_count: usize,
 }
 
 /// Read-only split analysis for one Rust source file.
 #[derive(Debug, Clone)]
 pub struct FilePreview {
     /// Source file inspected by the preview.
-    pub source_path:    PathBuf,
+    pub source_path: PathBuf,
     /// Total physical lines in the source file.
-    pub total_lines:    usize,
+    pub total_lines: usize,
     /// Lines compared against the configured threshold.
-    pub counted_lines:  usize,
+    pub counted_lines: usize,
     /// Maximum permitted lines before a split is required.
-    pub max_lines:      usize,
+    pub max_lines: usize,
     /// Whether `counted_lines` contains pure code lines instead of total lines.
     pub use_pure_lines: bool,
     /// Whether the source exceeds the configured threshold.
-    pub required:       bool,
+    pub required: bool,
     /// Number of lines remaining in the parent after the planned split.
-    pub parent_lines:   usize,
+    pub parent_lines: usize,
     /// Child modules in the planned split.
-    pub modules:        Vec<ModulePreview>,
+    pub modules: Vec<ModulePreview>,
     /// Plan reused when the preview is applied, preventing name drift.
-    pub plan:           Option<SplitPlan>
+    pub plan: Option<SplitPlan>,
 }
 
 impl FilePreview {
@@ -152,15 +152,15 @@ impl fmt::Display for FilePreview {
 #[derive(Debug, Clone)]
 pub struct PreviewReport {
     /// Root directory or file that was inspected.
-    pub root:           PathBuf,
+    pub root: PathBuf,
     /// Number of Rust source files inspected.
-    pub scanned_files:  usize,
+    pub scanned_files: usize,
     /// Maximum permitted lines before a split is required.
-    pub max_lines:      usize,
+    pub max_lines: usize,
     /// Whether thresholds use pure code lines instead of total lines.
     pub use_pure_lines: bool,
     /// Files exceeding the threshold, sorted by descending counted size.
-    pub files:          Vec<FilePreview>
+    pub files: Vec<FilePreview>,
 }
 
 impl fmt::Display for PreviewReport {
@@ -254,7 +254,7 @@ pub fn preview_file(path: &Path, config: &SplitConfig) -> Result<FilePreview, Ap
         required,
         parent_lines: total_lines,
         modules: Vec::new(),
-        plan: None
+        plan: None,
     };
     if !required {
         return Ok(preview);
@@ -266,9 +266,9 @@ pub fn preview_file(path: &Path, config: &SplitConfig) -> Result<FilePreview, Ap
         .files
         .iter()
         .map(|file| ModulePreview {
-            path:       child_path(&plan, &file.stem),
+            path: child_path(&plan, &file.stem),
             item_count: file.item_indices.len(),
-            line_count: render_child(&plan, file).lines().count()
+            line_count: render_child(&plan, file).lines().count(),
         })
         .collect();
     Ok(preview)
@@ -320,11 +320,11 @@ pub fn preview_recursive(path: &Path, config: &SplitConfig) -> Result<PreviewRep
             .then_with(|| left.source_path.cmp(&right.source_path))
     });
     Ok(PreviewReport {
-        root:           path.to_path_buf(),
-        scanned_files:  source_files.len(),
-        max_lines:      config.max_lines,
+        root: path.to_path_buf(),
+        scanned_files: source_files.len(),
+        max_lines: config.max_lines,
         use_pure_lines: config.use_pure_lines,
-        files:          candidates
+        files: candidates,
     })
 }
 
@@ -432,7 +432,7 @@ mod tests {
         write(temp.path().join("small.rs"), "fn small() {}\n").unwrap();
         write(
             temp.path().join("medium.rs"),
-            "pub fn medium() -> i32 {\n    20\n}\n"
+            "pub fn medium() -> i32 {\n    20\n}\n",
         )
         .unwrap();
         write(
@@ -441,7 +441,7 @@ mod tests {
                 "pub struct Large;\n",
                 "pub fn large() -> i32 {\n    10\n}\n",
                 "pub fn other() -> i32 {\n    20\n}\n"
-            )
+            ),
         )
         .unwrap();
         let config = SplitConfig {
@@ -534,7 +534,7 @@ mod tests {
         let path = temp.path().join("documented.rs");
         write(
             &path,
-            "/// Documentation\n/// More documentation\npub fn value() -> i32 {\n    42\n}\n"
+            "/// Documentation\n/// More documentation\npub fn value() -> i32 {\n    42\n}\n",
         )
         .unwrap();
         let config = SplitConfig {
@@ -553,7 +553,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         write(
             temp.path().join("large.rs"),
-            "pub fn large() -> i32 {\n    42\n}\n"
+            "pub fn large() -> i32 {\n    42\n}\n",
         )
         .unwrap();
         let config = SplitConfig {

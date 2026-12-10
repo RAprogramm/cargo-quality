@@ -58,7 +58,7 @@ pub fn build_parent(
     files: &[GroupFile],
     moved: &[MovedItem],
     macros_to_export: &[String],
-    impl_facades: &[crate::splitter::plan::ImplFacadePlan]
+    impl_facades: &[crate::splitter::plan::ImplFacadePlan],
 ) -> String {
     // Collect all changes: deletions + facade replacements
     let mut changes = Vec::new();
@@ -248,7 +248,7 @@ pub fn leading_comment_start(src: &str, from: usize, item_start: usize) -> usize
             b' ' | b'\t' | b'\r' => {
                 pos = prev;
             }
-            _ => break
+            _ => break,
         }
     }
     pos
@@ -306,7 +306,7 @@ pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfi
         "original",
         &original_parent,
         "split",
-        new_parent
+        new_parent,
     ));
 
     // Diff for each child file (new files)
@@ -318,7 +318,7 @@ pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfi
             "/dev/null",
             "",
             "new",
-            &new_child
+            &new_child,
         ));
     }
 
@@ -367,7 +367,7 @@ mod tests {
     use super::*;
     use crate::splitter::{
         classify::ReExport,
-        plan::{GroupFile, MovedItem, SplitPlan}
+        plan::{GroupFile, MovedItem, SplitPlan},
     };
 
     #[test]
@@ -380,15 +380,15 @@ mod tests {
     #[test]
     fn test_reexport_line() {
         let re = ReExport {
-            vis:       "pub".into(),
-            name:      "Foo".into(),
-            cfg_attrs: vec![]
+            vis: "pub".into(),
+            name: "Foo".into(),
+            cfg_attrs: vec![],
         };
         assert_eq!(reexport_line("foo", &re), "pub use foo::Foo;");
         let re = ReExport {
-            vis:       "".into(),
-            name:      "Bar".into(),
-            cfg_attrs: vec!["#[cfg(test)]".into()]
+            vis: "".into(),
+            name: "Bar".into(),
+            cfg_attrs: vec!["#[cfg(test)]".into()],
         };
         assert_eq!(reexport_line("bar", &re), "#[cfg(test)] use bar::Bar;");
     }
@@ -396,28 +396,28 @@ mod tests {
     #[test]
     fn test_render_child() {
         let plan = SplitPlan {
-            source_path:      PathBuf::from("src/foo.rs"),
-            layout:           crate::splitter::plan::Layout::Adjacent,
-            out_dir:          PathBuf::from("src/foo"),
-            parent_contents:  String::new(),
-            moved:            vec![MovedItem {
-                group:           "foo".into(),
+            source_path: PathBuf::from("src/foo.rs"),
+            layout: crate::splitter::plan::Layout::Adjacent,
+            out_dir: PathBuf::from("src/foo"),
+            parent_contents: String::new(),
+            moved: vec![MovedItem {
+                group: "foo".into(),
                 leading_comment: "/// Doc comment\n".into(),
-                text:            "pub struct Foo { bar: i32 }".into(),
-                vis_edits:       vec![],
-                reexport:        Some(ReExport {
-                    vis:       "pub".into(),
-                    name:      "Foo".into(),
-                    cfg_attrs: vec![]
+                text: "pub struct Foo { bar: i32 }".into(),
+                vis_edits: vec![],
+                reexport: Some(ReExport {
+                    vis: "pub".into(),
+                    name: "Foo".into(),
+                    cfg_attrs: vec![],
                 }),
-                order:           0
+                order: 0,
             }],
-            files:            vec![GroupFile {
-                stem:         "foo".into(),
-                item_indices: vec![0]
+            files: vec![GroupFile {
+                stem: "foo".into(),
+                item_indices: vec![0],
             }],
             macros_to_export: Vec::new(),
-            impl_facades:     Vec::new()
+            impl_facades: Vec::new(),
         };
         let child = render_child(&plan, &plan.files[0]);
         assert!(child.contains("#[allow(unused_imports)]"));

@@ -13,7 +13,7 @@ use syn::{Attribute, Field, ImplItem, Item, Meta, Type, Visibility, spanned::Spa
 fn safety_span(safety: &syn::Safety) -> Option<Span> {
     match safety {
         syn::Safety::Unsafe(token) => Some(token.span),
-        syn::Safety::Safe(_) | syn::Safety::Default => None
+        syn::Safety::Safe(_) | syn::Safety::Default => None,
     }
 }
 
@@ -30,45 +30,45 @@ pub enum ItemClass {
     Move(MoveInfo),
     /// An impl block that should be split method-by-method.
     /// The impl block stays in parent as a facade, methods move to children.
-    ImplFacade(ImplFacadeInfo)
+    ImplFacade(ImplFacadeInfo),
 }
 
 #[derive(Debug, Clone)]
 pub struct ImplFacadeInfo {
     /// The self type (e.g., "Foo")
-    pub self_type:       String,
+    pub self_type: String,
     /// Whether this is a trait impl
-    pub is_trait_impl:   bool,
+    pub is_trait_impl: bool,
     /// Trait name if trait impl
-    pub trait_name:      Option<String>,
+    pub trait_name: Option<String>,
     /// Original impl block span
-    pub span:            (usize, usize),
+    pub span: (usize, usize),
     /// Pure line count of the entire impl block
     pub pure_line_count: usize,
     /// Methods to extract (name, span, pure_line_count)
-    pub methods:         Vec<(String, (usize, usize), usize)>
+    pub methods: Vec<(String, (usize, usize), usize)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct MoveInfo {
     /// Target file stem.
-    pub group:          String,
+    pub group: String,
     /// Re-export for the parent (vis string, ident, cfg attrs). `None` for
     /// `impl`.
-    pub reexport:       Option<ReExport>,
+    pub reexport: Option<ReExport>,
     /// Visibility rewrites (item + members), in *absolute* source byte
     /// coordinates.
-    pub vis_edits_abs:  Vec<AbsVisEdit>,
+    pub vis_edits_abs: Vec<AbsVisEdit>,
     /// Path rewrites (super:: -> super::super::, self:: -> super::), absolute
     /// coordinates.
-    pub path_edits_abs: Vec<AbsVisEdit>
+    pub path_edits_abs: Vec<AbsVisEdit>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ReExport {
-    pub vis:       String,
-    pub name:      String,
-    pub cfg_attrs: Vec<String>
+    pub vis: String,
+    pub name: String,
+    pub cfg_attrs: Vec<String>,
 }
 
 /// A visibility/path edit in absolute source coordinates. A zero-width range is
@@ -76,16 +76,16 @@ pub struct ReExport {
 #[derive(Debug, Clone)]
 pub struct AbsVisEdit {
     pub start: usize,
-    pub end:   usize,
-    pub text:  String
+    pub end: usize,
+    pub text: String,
 }
 
 impl AbsVisEdit {
     pub fn to_relative(self, base: usize) -> VisEdit {
         VisEdit {
             rel_start: self.start.saturating_sub(base),
-            rel_end:   self.end.saturating_sub(base),
-            text:      self.text
+            rel_end: self.end.saturating_sub(base),
+            text: self.text,
         }
     }
 }
@@ -94,15 +94,15 @@ impl AbsVisEdit {
 #[derive(Debug, Clone)]
 pub struct VisEdit {
     pub rel_start: usize,
-    pub rel_end:   usize,
-    pub text:      String
+    pub rel_end: usize,
+    pub text: String,
 }
 
 /// Render a visibility exactly as written (empty string for inherited/private).
 fn render_vis(vis: &Visibility) -> String {
     match vis {
         Visibility::Inherited => String::new(),
-        v => quote!(#v).to_string()
+        v => quote!(#v).to_string(),
     }
 }
 
@@ -131,16 +131,16 @@ fn widen_to_crate(vis: &Visibility, insert_at: usize) -> Option<AbsVisEdit> {
                 let span = vis.span().byte_range();
                 Some(AbsVisEdit {
                     start: span.start,
-                    end:   span.end,
-                    text:  "pub(crate)".into()
+                    end: span.end,
+                    text: "pub(crate)".into(),
                 })
             }
         }
         Visibility::Inherited => Some(AbsVisEdit {
             start: insert_at,
-            end:   insert_at,
-            text:  "pub(crate) ".into()
-        })
+            end: insert_at,
+            text: "pub(crate) ".into(),
+        }),
     }
 }
 
@@ -154,7 +154,7 @@ fn type_base_ident(ty: &Type) -> Option<String> {
         Type::Slice(s) => type_base_ident(&s.elem),
         Type::Array(a) => type_base_ident(&a.elem),
         Type::Ptr(p) => type_base_ident(&p.elem),
-        _ => None
+        _ => None,
     }
 }
 
@@ -171,7 +171,7 @@ fn min_start(opts: &[Option<Span>], keyword: Span) -> usize {
 fn field_insert_at(field: &Field) -> usize {
     match &field.ident {
         Some(id) => tok_start(id.span()),
-        None => tok_start(field.ty.span())
+        None => tok_start(field.ty.span()),
     }
 }
 
@@ -206,9 +206,9 @@ fn member_edits(item: &Item) -> Vec<AbsVisEdit> {
                                 f.sig.constness.map(|t| t.span()),
                                 f.sig.asyncness.map(|t| t.span()),
                                 safety_span(&f.sig.safety),
-                                f.sig.abi.as_ref().map(|a| a.extern_token.span())
+                                f.sig.abi.as_ref().map(|a| a.extern_token.span()),
                             ],
-                            f.sig.fn_token.span()
+                            f.sig.fn_token.span(),
                         );
                         if let Some(e) = widen_to_crate(&f.vis, insert) {
                             edits.push(e);
@@ -236,7 +236,7 @@ fn member_edits(item: &Item) -> Vec<AbsVisEdit> {
 /// Extract methods from an impl block for facade-based splitting.
 fn extract_impl_methods(
     impl_block: &syn::ItemImpl,
-    src: &str
+    src: &str,
 ) -> Vec<(String, (usize, usize), usize)> {
     let mut methods = Vec::new();
     for item in &impl_block.items {
@@ -259,29 +259,29 @@ pub fn classify(item: &Item, src: &str) -> Result<ItemClass, AppError> {
             &it.ident,
             tok_start(it.struct_token.span()),
             &it.attrs,
-            members
+            members,
         )),
         Item::Enum(it) => Ok(named(
             &it.vis,
             &it.ident,
             tok_start(it.enum_token.span()),
             &it.attrs,
-            members
+            members,
         )),
         Item::Union(it) => Ok(named(
             &it.vis,
             &it.ident,
             tok_start(it.union_token.span()),
             &it.attrs,
-            members
+            members,
         )),
         Item::Trait(it) => {
             let insert = min_start(
                 &[
                     unsafety_span(&it.unsafety),
-                    it.modifiers.auto_token.map(|t| t.span())
+                    it.modifiers.auto_token.map(|t| t.span()),
                 ],
-                it.trait_token.span()
+                it.trait_token.span(),
             );
             Ok(named(&it.vis, &it.ident, insert, &it.attrs, members))
         }
@@ -290,28 +290,28 @@ pub fn classify(item: &Item, src: &str) -> Result<ItemClass, AppError> {
             &it.ident,
             tok_start(it.trait_token.span()),
             &it.attrs,
-            members
+            members,
         )),
         Item::Type(it) => Ok(named(
             &it.vis,
             &it.ident,
             tok_start(it.type_token.span()),
             &it.attrs,
-            members
+            members,
         )),
         Item::Const(it) => Ok(named(
             &it.vis,
             &it.ident,
             tok_start(it.const_token.span()),
             &it.attrs,
-            members
+            members,
         )),
         Item::Static(it) => Ok(named(
             &it.vis,
             &it.ident,
             tok_start(it.static_token.span()),
             &it.attrs,
-            members
+            members,
         )),
         Item::Fn(it) => {
             let insert = min_start(
@@ -319,9 +319,9 @@ pub fn classify(item: &Item, src: &str) -> Result<ItemClass, AppError> {
                     it.sig.constness.map(|t| t.span()),
                     it.sig.asyncness.map(|t| t.span()),
                     safety_span(&it.sig.safety),
-                    it.sig.abi.as_ref().map(|a| a.extern_token.span())
+                    it.sig.abi.as_ref().map(|a| a.extern_token.span()),
                 ],
-                it.sig.fn_token.span()
+                it.sig.fn_token.span(),
             );
             Ok(named(&it.vis, &it.sig.ident, insert, &it.attrs, members))
         }
@@ -348,10 +348,10 @@ pub fn classify(item: &Item, src: &str) -> Result<ItemClass, AppError> {
                 trait_name,
                 span: (start, end),
                 pure_line_count,
-                methods
+                methods,
             }))
         }
-        _ => Ok(ItemClass::Keep)
+        _ => Ok(ItemClass::Keep),
     }
 }
 
@@ -443,7 +443,7 @@ fn named(
     ident: &syn::Ident,
     insert_at: usize,
     attrs: &[Attribute],
-    mut edits: Vec<AbsVisEdit>
+    mut edits: Vec<AbsVisEdit>,
 ) -> ItemClass {
     let name = ident.to_string();
     if name.starts_with('_') || name.starts_with("r#") {
@@ -453,7 +453,7 @@ fn named(
     let reexport = Some(ReExport {
         vis: render_vis(vis),
         name,
-        cfg_attrs: cfg_attrs(attrs)
+        cfg_attrs: cfg_attrs(attrs),
     });
     if let Some(e) = widen_to_crate(vis, insert_at) {
         edits.push(e);
@@ -462,7 +462,7 @@ fn named(
         group,
         reexport,
         vis_edits_abs: edits,
-        path_edits_abs: Vec::new()
+        path_edits_abs: Vec::new(),
     })
 }
 
@@ -488,7 +488,7 @@ mod pathfix {
 
     struct PathFixer {
         mod_depth: usize,
-        edits:     Vec<AbsVisEdit>
+        edits: Vec<AbsVisEdit>,
     }
 
     impl<'ast> Visit<'ast> for PathFixer {
@@ -509,13 +509,13 @@ mod pathfix {
                     match p.ident.to_string().as_str() {
                         "super" => self.edits.push(AbsVisEdit {
                             start: range.start,
-                            end:   range.start,
-                            text:  "super::".into()
+                            end: range.start,
+                            text: "super::".into(),
                         }),
                         "self" => self.edits.push(AbsVisEdit {
                             start: range.start,
-                            end:   range.end,
-                            text:  "super".into()
+                            end: range.end,
+                            text: "super".into(),
                         }),
                         _ => {}
                     }
@@ -531,13 +531,13 @@ mod pathfix {
                 match first.to_string().as_str() {
                     "super" => self.edits.push(AbsVisEdit {
                         start: range.start,
-                        end:   range.start,
-                        text:  "super::".into()
+                        end: range.start,
+                        text: "super::".into(),
                     }),
                     "self" => self.edits.push(AbsVisEdit {
                         start: range.start,
-                        end:   range.end,
-                        text:  "super".into()
+                        end: range.end,
+                        text: "super".into(),
                     }),
                     _ => {}
                 }
@@ -558,7 +558,7 @@ mod pathfix {
     pub fn relative_path_edits(item: &syn::Item) -> Result<Vec<AbsVisEdit>, AppError> {
         let mut fixer = PathFixer {
             mod_depth: 0,
-            edits:     Vec::new()
+            edits: Vec::new(),
         };
         fixer.visit_item(item);
         Ok(fixer.edits)
@@ -582,7 +582,7 @@ mod tests {
                 assert!(info.reexport.is_some());
             }
             ItemClass::Keep => panic!("expected Move"),
-            ItemClass::ImplFacade(_) => panic!("expected Move, got ImplFacade")
+            ItemClass::ImplFacade(_) => panic!("expected Move, got ImplFacade"),
         }
     }
 
@@ -598,7 +598,7 @@ mod tests {
                 assert_eq!(re.vis, "");
             }
             ItemClass::Keep => panic!("expected Move"),
-            ItemClass::ImplFacade(_) => panic!("expected Move, got ImplFacade")
+            ItemClass::ImplFacade(_) => panic!("expected Move, got ImplFacade"),
         }
     }
 
@@ -636,7 +636,7 @@ mod tests {
                 assert_eq!(info.self_type, "Foo");
                 assert!(!info.is_trait_impl);
             }
-            _ => panic!("expected ImplFacade")
+            _ => panic!("expected ImplFacade"),
         }
     }
 
@@ -650,7 +650,7 @@ mod tests {
                 assert_eq!(info.self_type, "Foo");
                 assert!(info.is_trait_impl);
             }
-            _ => panic!("expected ImplFacade")
+            _ => panic!("expected ImplFacade"),
         }
     }
 

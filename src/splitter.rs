@@ -23,6 +23,7 @@
 use std::{fs::read_to_string, path::Path};
 
 use masterror::AppError;
+use tracing::{debug, info, instrument, warn};
 
 pub mod classify;
 pub mod cluster;
@@ -32,107 +33,22 @@ pub mod plan;
 pub mod preview;
 pub mod render;
 pub mod verify;
+pub mod watch;
 
-pub use crate::splitter::{config::SplitConfig, render::diff_plan, verify::Applied};
+pub use crate::splitter::{
+    config::SplitConfig,
+    render::diff_plan,
+    verify::Applied,
+    watch::{WatchConfig, watch_and_split},
+};
 use crate::{
     error::IoError,
     splitter::{
         plan::{SplitPlan, build_plan},
         preview::preview_recursive,
-        verify::apply_and_verify
-    }
+        verify::apply_and_verify,
+    },
 };
-
-/// Split a single Rust file into submodules.
-///
-/// This function:
-/// 1. Parses the source file
-/// 2. Classifies top-level items (what to move, what to keep)
-/// 3. Builds a dependency graph for intelligent clustering
-/// 4. Groups items into modules using the configured strategy
-/// 5. Generates a split plan with all necessary edits
-/// 6. Writes the files to disk
-/// 7. Runs `cargo check` to verify the split compiles (if enabled)
-/// 8. Rolls back automatically on failure
-///
-/// # Arguments
-///
-/// * `path` - Path to the Rust source file to split
-/// * `config` - Split configuration
-///
-/// # Returns
-///
-/// `AppResult<Applied>` containing the applied split details, or an error.
-pub fn split_file(path: &Path, config: &SplitConfig) -> Result<Applied, AppError> {
-    let src = read_to_string(path).map_err(IoError::from)?;
-    let plan = build_plan(path, &src, config)?;
-    apply_and_verify(&plan, config)
-}
-
-/// Split multiple files recursively in a directory.
-///
-/// Walks the directory tree, finds Rust files exceeding the line threshold,
-/// and splits each one.
-///
-/// # Arguments
-///
-/// * `path` - Directory to process recursively
-/// * `config` - Split configuration
-///
-/// # Returns
-///
-/// `AppResult<Vec<Applied>>` - List of applied splits.
-///
-/// # Notes
-///
-/// - Check if file exceeds max_lines
-/// - Return the first traversal, read, parse, or split error
-pub fn split_recursive(path: &Path, config: &SplitConfig) -> Result<Vec<Applied>, AppError> {
-    let preview = preview_recursive(path, config)?;
-    let mut results = Vec::with_capacity(preview.files.len());
-    for candidate in preview.files {
-        println!(
-            "Splitting {} ({} lines)",
-            candidate.source_path.display(),
-            candidate.counted_lines
-        );
-        results.push(candidate.apply(config)?);
-    }
-    Ok(results)
-}
-
-/// Dry run: show what would be split without writing files.
-pub fn dry_run(path: &Path, config: &SplitConfig) -> Result<SplitPlan, AppError> {
-    let src = read_to_string(path).map_err(IoError::from)?;
-    build_plan(path, &src, config)
-}
-
-/// Incremental split: only split items that exceed per-item threshold,
-/// preserving existing child modules.
-///
-/// This is useful for re-running the splitter on a file that was already
-/// split, to handle newly added large items without disturbing existing
-/// module structure.
-pub fn split_incremental(path: &Path, config: &SplitConfig) -> Result<Applied, AppError> {
-    let src = read_to_string(path).map_err(IoError::from)?;
-    let plan = build_incremental_plan(path, &src, config)?;
-    apply_and_verify(&plan, config)
-}
-
-/// Build an incremental split plan that preserves existing child modules.
-fn build_incremental_plan(
-    path: &Path,
-    src: &str,
-    config: &SplitConfig
-) -> Result<SplitPlan, AppError> {
-    // For now, delegate to regular plan building.
-    // Full implementation would:
-    // 1. Detect existing child modules in the output directory
-    // 2. Parse the parent file to see which items are already moved
-    // 3. Only plan moves for items exceeding max_item_lines threshold
-    // 4. Preserve existing module structure
-    build_plan(path, src, config)
-}
 
 #[cfg(test)]
 mod tests {
@@ -191,3 +107,18 @@ pub fn helper() -> i32 { 42 }
         assert!(!results.is_empty());
     }
 }
+// trigger watch
+
+// === cargo-quality: generated submodules ===
+mod functions;
+mod tests_2;
+
+use functions::build_incremental_plan;
+pub use functions::dry_run;
+pub use functions::split_file;
+pub use functions::split_incremental;
+pub use functions::split_recursive;
+// trigger watch
+
+// === cargo-quality: generated submodules ===
+mod tests_3;

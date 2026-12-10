@@ -172,6 +172,52 @@ pub enum Command {
         config: Option<String>
     },
 
+    /// Watch directory for changes and auto-split large files
+    Watch {
+        /// Path to watch (default: current directory)
+        #[arg(default_value = ".")]
+        path: String,
+
+        /// Maximum lines per module file; defaults to config
+        #[arg(long)]
+        max_lines: Option<usize>,
+
+        /// Maximum lines per impl block; defaults to config
+        #[arg(long)]
+        max_impl_lines: Option<usize>,
+
+        /// Clustering strategy: one-per-file, type-centric, call-graph, hybrid
+        #[arg(
+            long,
+            value_parser = ["one-per-file", "type-centric", "call-graph", "hybrid"]
+        )]
+        strategy: Option<String>,
+
+        /// Use snake_case for module names; pass false to disable
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        snake_case: Option<bool>,
+
+        /// Run cargo check after split; pass false to disable
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        verify: Option<bool>,
+
+        /// Debounce duration in milliseconds
+        #[arg(long, default_value = "500")]
+        debounce_ms: u64,
+
+        /// Watch non-recursively
+        #[arg(long)]
+        no_recursive: bool,
+
+        /// Configuration file path
+        #[arg(short, long)]
+        config: Option<String>,
+
+        /// Use pure code lines for thresholds; pass false to disable
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        pure_lines: Option<bool>
+    },
+
     /// Count pure code lines (excluding tests, docs, imports, blanks)
     Lines {
         /// Path to analyze (default: current directory)

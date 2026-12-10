@@ -8,24 +8,25 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::read_dir,
-    path::{Path, PathBuf}
+    path::{Path, PathBuf},
 };
 
 use masterror::AppError;
 use syn::{Item, spanned::Spanned};
+use tracing::{Level, debug, info, instrument, span};
 
 use crate::{
     error::ParseError,
     splitter::{
         classify::{
             ItemClass, ReExport, VisEdit, classify, extract_test_functions,
-            extract_tests_from_module, is_test_module, to_snake
+            extract_tests_from_module, is_test_module, to_snake,
         },
         cluster::{ClusterConfig, cluster_items},
         config::SplitConfig,
         graph::{ItemId, build_graph, type_base_ident},
-        render::{build_parent, leading_comment_start, render_child, unique_stem}
-    }
+        render::{build_parent, leading_comment_start, render_child, unique_stem},
+    },
 };
 
 /// How the file owns its submodules.
@@ -34,63 +35,63 @@ pub enum Layout {
     /// File is mod.rs, lib.rs, or main.rs - owns a directory.
     DirOwner,
     /// Regular file - creates adjacent directory.
-    Adjacent
+    Adjacent,
 }
 
 /// A moved item with all its metadata.
 #[derive(Debug, Clone)]
 pub struct MovedItem {
-    pub group:           String,
+    pub group: String,
     pub leading_comment: String,
-    pub text:            String,
-    pub vis_edits:       Vec<VisEdit>,
-    pub reexport:        Option<ReExport>,
-    pub order:           usize
+    pub text: String,
+    pub vis_edits: Vec<VisEdit>,
+    pub reexport: Option<ReExport>,
+    pub order: usize,
 }
 
 /// A child module file with its item indices.
 #[derive(Debug, Clone)]
 pub struct GroupFile {
-    pub stem:         String,
-    pub item_indices: Vec<usize>
+    pub stem: String,
+    pub item_indices: Vec<usize>,
 }
 
 /// Complete split plan.
 #[derive(Debug, Clone)]
 pub struct SplitPlan {
-    pub source_path:      PathBuf,
-    pub layout:           Layout,
-    pub out_dir:          PathBuf,
-    pub parent_contents:  String,
-    pub moved:            Vec<MovedItem>,
-    pub files:            Vec<GroupFile>,
+    pub source_path: PathBuf,
+    pub layout: Layout,
+    pub out_dir: PathBuf,
+    pub parent_contents: String,
+    pub moved: Vec<MovedItem>,
+    pub files: Vec<GroupFile>,
     /// Names of macro_rules! definitions that are used by moved items
     /// and need #[macro_export] added.
     pub macros_to_export: Vec<String>,
     /// Impl blocks that should be transformed into facades.
-    pub impl_facades:     Vec<ImplFacadePlan>
+    pub impl_facades: Vec<ImplFacadePlan>,
 }
 
 /// Plan for transforming an impl block into a facade.
 #[derive(Debug, Clone)]
 pub struct ImplFacadePlan {
     /// Original span of the impl block
-    pub span:          (usize, usize),
+    pub span: (usize, usize),
     /// Self type name (e.g., "Foo")
-    pub self_type:     String,
+    pub self_type: String,
     /// Whether this is a trait impl
     pub is_trait_impl: bool,
     /// Trait name if trait impl
-    pub trait_name:    Option<String>,
+    pub trait_name: Option<String>,
     /// Methods to re-export
-    pub methods:       Vec<String>
+    pub methods: Vec<String>,
 }
 
 /// Determine how the file owns its submodules.
 fn layout_of(path: &Path) -> Layout {
     match path.file_name().and_then(|s| s.to_str()) {
         Some("mod.rs") | Some("lib.rs") | Some("main.rs") => Layout::DirOwner,
-        _ => Layout::Adjacent
+        _ => Layout::Adjacent,
     }
 }
 
@@ -115,7 +116,10 @@ fn layout_of(path: &Path) -> Layout {
 /// - Materialise moved items with final stems
 /// - Group moved item indices by final stem
 /// - Rewrite the parent
+#[instrument(skip(src, config), fields(path = %path.display(), max_lines = config.max_lines))]
 pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitPlan, AppError> {
+    let _span = span!(Level::INFO, "build_plan", path = %path.display()).entered();
+    info!("Parsing source file");
     let file = syn::parse_file(src).map_err(|e| {
         let parse_err: ParseError = ParseError::from(e);
         AppError::from(parse_err)
@@ -133,7 +137,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                 .ok_or_else(|| AppError::validation("source file has no stem".to_string()))?;
             parent_dir.join(stem)
         }
-        Layout::DirOwner => parent_dir.clone()
+        Layout::DirOwner => parent_dir.clone(),
     };
     let mut item_infos = Vec::new();
     let mut item_classes = Vec::new();
@@ -183,13 +187,13 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     let mut delete_ranges = Vec::new();
     let mut impl_facades = Vec::new();
     struct RawItem {
-        group:           String,
+        group: String,
         leading_comment: String,
-        text:            String,
-        vis_edits:       Vec<VisEdit>,
-        reexport:        Option<ReExport>,
-        order:           usize,
-        _delete:         (usize, usize)
+        text: String,
+        vis_edits: Vec<VisEdit>,
+        reexport: Option<ReExport>,
+        order: usize,
+        _delete: (usize, usize),
     }
     let mut raws: Vec<RawItem> = Vec::new();
     let mut consumed_end = 0usize;
@@ -246,7 +250,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                     vis_edits,
                     reexport,
                     order,
-                    _delete: (lead_start, end_ext)
+                    _delete: (lead_start, end_ext),
                 });
                 delete_ranges.push((lead_start, end_ext));
             }
@@ -272,9 +276,9 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                     // Create a synthetic MoveInfo for this method
                     let group = format!("{}_{}", facade_info.self_type, to_snake(method_name));
                     let reexport = Some(crate::splitter::classify::ReExport {
-                        vis:       "pub".to_string(),
-                        name:      method_name.clone(),
-                        cfg_attrs: Vec::new()
+                        vis: "pub".to_string(),
+                        name: method_name.clone(),
+                        cfg_attrs: Vec::new(),
                     });
 
                     raws.push(RawItem {
@@ -286,7 +290,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                         order,
                         // Don't delete individual methods - facade replacement
                         // handles the whole impl block
-                        _delete: (0, 0)
+                        _delete: (0, 0),
                     });
                     // NOTE: Don't add to delete_ranges - facade replacement
                     // handles the whole impl block
@@ -298,15 +302,15 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
 
                 // Collect facade info for render.rs
                 let facade_plan = ImplFacadePlan {
-                    span:          facade_info.span,
-                    self_type:     facade_info.self_type.clone(),
+                    span: facade_info.span,
+                    self_type: facade_info.self_type.clone(),
                     is_trait_impl: facade_info.is_trait_impl,
-                    trait_name:    facade_info.trait_name.clone(),
-                    methods:       facade_info
+                    trait_name: facade_info.trait_name.clone(),
+                    methods: facade_info
                         .methods
                         .iter()
                         .map(|(name, _, _)| name.clone())
-                        .collect()
+                        .collect(),
                 };
                 impl_facades.push(facade_plan);
             }
@@ -329,7 +333,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                         vis_edits,
                         reexport: None,
                         order: *mod_order,
-                        _delete: (0, 0) // Don't delete from parent - the whole mod is deleted
+                        _delete: (0, 0), // Don't delete from parent - the whole mod is deleted
                     });
                 }
             }
@@ -355,7 +359,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             text: r.text.clone(),
             vis_edits: r.vis_edits.clone(),
             reexport: r.reexport.clone(),
-            order: r.order
+            order: r.order,
         });
     }
     let mut files_map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -364,10 +368,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     }
     for (stem, mut item_indices) in files_map {
         item_indices.sort_by_key(|&i| moved[i].order);
-        files.push(GroupFile {
-            stem,
-            item_indices
-        });
+        files.push(GroupFile { stem, item_indices });
     }
     let parent_contents = build_parent(
         src,
@@ -375,7 +376,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         &files,
         &moved,
         &macros_to_export,
-        &impl_facades
+        &impl_facades,
     );
     Ok(SplitPlan {
         source_path: path.to_path_buf(),
@@ -385,7 +386,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         moved,
         files,
         macros_to_export,
-        impl_facades
+        impl_facades,
     })
 }
 
@@ -417,11 +418,11 @@ fn item_info(item: &syn::Item) -> (String, crate::splitter::graph::ItemType) {
                 let self_name = type_base_ident(&it.self_ty).unwrap_or_else(|| "impl".to_string());
                 (
                     format!("impl_{}_for_{}", trait_name, self_name),
-                    ItemType::ImplTrait
+                    ItemType::ImplTrait,
                 )
             }
         }
-        _ => ("unknown".to_string(), ItemType::Function)
+        _ => ("unknown".to_string(), ItemType::Function),
     }
 }
 
@@ -430,7 +431,7 @@ fn reserved_names(
     path: &Path,
     out_dir: &Path,
     layout: Layout,
-    file: &syn::File
+    file: &syn::File,
 ) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for item in &file.items {
@@ -497,7 +498,7 @@ fn extend_trailing_comment(src: &str, end: usize) -> usize {
                 e += 1;
                 break;
             }
-            _ => break
+            _ => break,
         }
     }
     e
@@ -510,7 +511,7 @@ mod tests {
     use std::{
         fs::{create_dir_all, write},
         io::Write,
-        path::PathBuf
+        path::PathBuf,
     };
 
     use tempfile::{NamedTempFile, TempDir};
@@ -707,7 +708,7 @@ use i::*;
             Path::new("src/mod.rs"),
             Path::new("src"),
             Layout::DirOwner,
-            &file
+            &file,
         );
         assert!(reserved.contains("inner"));
         assert!(reserved.contains("b"));
@@ -729,7 +730,7 @@ use i::*;
             Path::new("src/sample.rs"),
             dir.path(),
             Layout::Adjacent,
-            &file
+            &file,
         );
         assert!(reserved.contains("existing"));
         assert!(!reserved.contains("notes"));

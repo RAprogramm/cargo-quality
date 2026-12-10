@@ -88,15 +88,22 @@ use cargo_quality::{
         SplitConfig,
         config::CliOverrides,
         preview::{preview_file, preview_recursive},
-        split_recursive
+        split_recursive,
+        watch::{WatchConfig, watch_and_split}
     }
 };
 use masterror::{AppError, AppResult};
 use serde_json::json;
+use tracing_subscriber;
 
 mod help;
 
 fn main() -> AppResult<()> {
+    // Initialize tracing subscriber
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
     let args = QualityArgs::parse_args();
     match args.command {
         Command::Check {
@@ -164,6 +171,35 @@ fn main() -> AppResult<()> {
             pure_lines,
             config.as_deref()
         )?,
+        Command::Watch {
+            path,
+            max_lines,
+            max_impl_lines,
+            strategy,
+            snake_case,
+            verify,
+            debounce_ms,
+            no_recursive,
+            config,
+            pure_lines
+        } => {
+            let mut config = build_split_config(
+                max_lines,
+                max_impl_lines,
+                strategy,
+                snake_case,
+                verify,
+                config.as_deref()
+            )?;
+            if let Some(pl) = pure_lines {
+                config.use_pure_lines = pl;
+            }
+            let watch_config = WatchConfig {
+                debounce_ms,
+                recursive: !no_recursive
+            };
+            watch_and_split(Path::new(&path), &config, watch_config)?
+        }
         Command::Lines {
             path,
             include_docs,
@@ -826,6 +862,38 @@ fn run_diff(
     Ok(())
 }
 
+/// Build SplitConfig from CLI overrides.
+fn build_split_config(
+    max_lines: Option<usize>,
+    max_impl_lines: Option<usize>,
+    strategy: Option<String>,
+    snake_case: Option<bool>,
+    verify: Option<bool>,
+    config_path: Option<&str>
+) -> Result<SplitConfig, AppError> {
+    let mut config = if let Some(config_path) = config_path {
+        SplitConfig::from_file(&Path::new(config_path).to_path_buf())?
+    } else {
+        SplitConfig::default()
+    };
+    let overrides = CliOverrides {
+        max_lines,
+        max_impl_lines,
+        max_item_lines: None,
+        min_items_per_module: None,
+        strategy,
+        snake_case,
+        verify,
+        dry_run: None,
+        pure_lines: None,
+        module_name_template: None,
+        keep_together: None,
+        exclude_patterns: None
+    };
+    config.merge_cli(&overrides);
+    Ok(config)
+}
+
 /// Run the split command.
 ///
 /// # Notes
@@ -845,6 +913,14 @@ fn run_split(
     pure_lines: Option<bool>,
     config_path: Option<&str>
 ) -> AppResult<()> {
+    let _ = build_split_config(
+        max_lines,
+        max_impl_lines,
+        strategy.clone(),
+        snake_case,
+        verify,
+        config_path
+    )?;
     let mut config = if let Some(config_path) = config_path {
         SplitConfig::from_file(&Path::new(config_path).to_path_buf())?
     } else {
@@ -1800,7 +1876,7 @@ mod tests {
             false,
             false,
             None,
-            config.to_str().unwrap()
+            Some(config.to_str().unwrap())
         )
         .unwrap();
         let parent = fs::read_to_string(&file).unwrap();
@@ -1834,7 +1910,7 @@ mod tests {
             false,
             false,
             None,
-            config.to_str().unwrap()
+            Some(config.to_str().unwrap())
         )
         .unwrap();
         assert!(temp_dir.path().join("large").is_dir());
@@ -1862,7 +1938,7 @@ mod tests {
             false,
             true,
             None,
-            config.to_str().unwrap()
+            Some(config.to_str().unwrap())
         )
         .unwrap();
         assert!(temp_dir.path().join("large").is_dir());
@@ -1884,7 +1960,7 @@ mod tests {
             false,
             false,
             None,
-            config.to_str().unwrap()
+            Some(config.to_str().unwrap())
         );
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
@@ -1905,7 +1981,7 @@ mod tests {
             false,
             false,
             None,
-            missing.to_str().unwrap()
+            Some(missing.to_str().unwrap())
         );
         assert!(result.is_err());
         assert!(!missing.exists());
