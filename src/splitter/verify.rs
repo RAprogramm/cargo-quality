@@ -204,6 +204,7 @@ pub fn find_manifest_dir(start: &Path) -> Option<PathBuf> {
 /// # Notes
 ///
 /// - Rollback on failure
+/// - On verification failure, annotate errors with child module context
 pub fn apply_and_verify(
     plan: &SplitPlan,
     config: &crate::splitter::config::SplitConfig
@@ -214,14 +215,43 @@ pub fn apply_and_verify(
             let result = cargo_check(&manifest, true);
             if !result.ok {
                 applied.rollback()?;
+                let annotated = annotate_errors(&result.stderr, plan);
                 return Err(AppError::validation(format!(
                     "cargo check failed after split:\n{}",
-                    error_excerpt(&result.stderr)
+                    annotated
                 )));
             }
         }
     }
     Ok(applied)
+}
+
+/// Annotate cargo error output with child module context.
+fn annotate_errors(stderr: &str, plan: &SplitPlan) -> String {
+    let excerpt = error_excerpt(stderr);
+    let mut annotated = String::new();
+    let mut first = true;
+
+    for line in excerpt.lines() {
+        if !first {
+            annotated.push('\n');
+        }
+        first = false;
+
+        // Check if line contains a file path from our generated modules
+        let mut annotated_line = line.to_string();
+        for file in &plan.files {
+            let child_path = crate::splitter::render::child_path(plan, &file.stem);
+            let path_str = child_path.to_string_lossy();
+            if line.contains(&*path_str) {
+                annotated_line = format!("{}  (in generated module: {})", line, file.stem);
+                break;
+            }
+        }
+        annotated.push_str(&annotated_line);
+    }
+
+    annotated
 }
 
 /// Keep only the most relevant tail of a cargo error log for reporting.
