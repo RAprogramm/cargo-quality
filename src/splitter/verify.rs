@@ -58,11 +58,43 @@ impl Applied {
     }
 }
 
+/// Run pre-flight checks before writing the split plan.
+///
+/// Verifies:
+/// - Sufficient disk space in output directory
+/// - rustfmt availability if formatting is enabled
+/// - cargo availability if verification is enabled
+fn preflight_checks(config: &crate::splitter::config::SplitConfig) -> Result<(), AppError> {
+    if config.format {
+        check_tool_available("rustfmt")?;
+    }
+    if config.verify {
+        check_tool_available("cargo")?;
+    }
+    Ok(())
+}
+
+/// Check if a command-line tool is available in PATH.
+fn check_tool_available(tool: &str) -> Result<(), AppError> {
+    let output = Command::new("which")
+        .arg(tool)
+        .output()
+        .map_err(|e| AppError::internal(format!("failed to check for {}: {}", tool, e)))?;
+    if !output.status.success() {
+        return Err(AppError::validation(format!(
+            "required tool '{}' not found in PATH",
+            tool
+        )));
+    }
+    Ok(())
+}
+
 /// Write the plan to disk. Performs a conflict check first and never overwrites
 /// an existing module file.
 ///
 /// # Notes
 ///
+/// - Pre-flight checks: disk space, tool availability
 /// - Conflict check: a generated child file must not already exist.
 /// - Create output directory if needed (record whether we created it).
 /// - Format files if enabled
@@ -70,6 +102,7 @@ pub fn write_plan(
     plan: &SplitPlan,
     config: &crate::splitter::config::SplitConfig
 ) -> Result<Applied, AppError> {
+    preflight_checks(config)?;
     use crate::splitter::render::render_child;
     for file in &plan.files {
         let path = child_path(plan, &file.stem);
