@@ -51,24 +51,50 @@ fn apply_vis_edits(text: &str, edits: &[crate::splitter::classify::VisEdit]) -> 
 /// - Module declarations, sorted for determinism.
 /// - Re-exports, grouped per file in original item order.
 /// - Add #[macro_export] to macros used by moved items.
+/// - Transform impl facade blocks to contain pub use statements.
 pub fn build_parent(
     src: &str,
     delete_ranges: &mut [(usize, usize)],
     files: &[GroupFile],
     moved: &[MovedItem],
-    macros_to_export: &[String]
+    macros_to_export: &[String],
+    impl_facades: &[crate::splitter::plan::ImplFacadePlan]
 ) -> String {
-    let mut body = src.to_string();
-    delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
+    // Collect all changes: deletions + facade replacements
+    let mut changes = Vec::new();
+
+    // Add deletions
     for &(s, e) in delete_ranges.iter() {
         let mut e2 = e;
-        if e2 < body.len() && body[e2..].starts_with('\n') {
+        if e2 < src.len() && src[e2..].starts_with('\n') {
             e2 += 1;
         }
-        body.replace_range(s..e2, "");
+        changes.push((s, e2, String::new())); // empty = delete
     }
+
+    // Add facade replacements (replace entire impl block with facade version)
+    for facade in impl_facades {
+        let (start, end) = facade.span;
+        if start < src.len() && end <= src.len() && start < end {
+            let facade_source = generate_facade_impl_source(facade);
+            changes.push((start, end, facade_source));
+        }
+    }
+
+    // Sort all changes by start position (descending) for safe replacement
+    changes.sort_by(|a, b| b.0.cmp(&a.0));
+
+    // Apply all changes
+    let mut body = src.to_string();
+    for (s, e, replacement) in changes {
+        if e <= body.len() && s <= e {
+            body.replace_range(s..e, &replacement);
+        }
+    }
+
     let body = collapse_blank_lines(&body);
     let body = add_macro_export_attrs(&body, macros_to_export);
+
     let mut out = body.trim_end().to_string();
     out.push('\n');
     out.push('\n');
@@ -134,6 +160,33 @@ fn add_macro_export_attrs(src: &str, macros_to_export: &[String]) -> String {
         i += 1;
     }
     out
+}
+
+/// Generate the facade impl block source code.
+fn generate_facade_impl_source(facade: &crate::splitter::plan::ImplFacadePlan) -> String {
+    let methods = &facade.methods;
+
+    let mut items = Vec::new();
+
+    for method in methods {
+        // For both trait and inherent impls, generate:
+        // 1. pub use statement to re-export from child module
+        // 2. Method signature that calls the child module function
+        items.push(format!(
+            "    pub use super::{}::{};\n    fn {}();",
+            method, method, method
+        ));
+    }
+
+    let items_str = items.join("\n");
+
+    let header = if let Some(trait_name) = &facade.trait_name {
+        format!("impl {} for {}", trait_name, facade.self_type)
+    } else {
+        format!("impl {}", facade.self_type)
+    };
+
+    format!("{} {{\n{}\n}}", header, items_str)
 }
 
 /// Render the visibility + cfg prefix for a re-export line.
@@ -363,7 +416,8 @@ mod tests {
                 stem:         "foo".into(),
                 item_indices: vec![0]
             }],
-            macros_to_export: Vec::new()
+            macros_to_export: Vec::new(),
+            impl_facades:     Vec::new()
         };
         let child = render_child(&plan, &plan.files[0]);
         assert!(child.contains("#[allow(unused_imports)]"));

@@ -853,11 +853,16 @@ fn run_split(
     let overrides = CliOverrides {
         max_lines,
         max_impl_lines,
+        max_item_lines: None,
+        min_items_per_module: None,
         strategy,
         snake_case,
         verify,
         dry_run: dry_run_flag.then_some(true),
-        pure_lines
+        pure_lines,
+        module_name_template: None,
+        keep_together: None,
+        exclude_patterns: None
     };
     config.merge_cli(&overrides);
     let stdout = io::stdout();
@@ -1270,766 +1275,766 @@ mod tests {
         assert!(result.is_err());
     }
 
-/// Rust source that triggers the path import analyzer.
-const DIRTY_SOURCE: &str = "fn main() {\n    let _ = std::fs::read_to_string(\"f\");\n}\n";
+    /// Rust source that triggers the path import analyzer.
+    const DIRTY_SOURCE: &str = "fn main() {\n    let _ = std::fs::read_to_string(\"f\");\n}\n";
 
-/// Rust source without analyzer findings.
-const CLEAN_SOURCE: &str = "fn main() {}\n";
+    /// Rust source without analyzer findings.
+    const CLEAN_SOURCE: &str = "fn main() {}\n";
 
-/// Writes a file with the given content and returns its path.
-fn write_file(dir: &Path, name: &str, content: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, content).unwrap();
-    path
-}
+    /// Writes a file with the given content and returns its path.
+    fn write_file(dir: &Path, name: &str, content: &str) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, content).unwrap();
+        path
+    }
 
-/// Creates a project directory that contains a single `mod.rs` file.
-fn mod_rs_project() -> (TempDir, PathBuf) {
-    let temp_dir = TempDir::new().unwrap();
-    let sub_dir = temp_dir.path().join("helpers");
-    fs::create_dir(&sub_dir).unwrap();
-    let mod_rs = sub_dir.join("mod.rs");
-    fs::write(&mod_rs, "pub fn helper() {}\n").unwrap();
-    (temp_dir, mod_rs)
-}
+    /// Creates a project directory that contains a single `mod.rs` file.
+    fn mod_rs_project() -> (TempDir, PathBuf) {
+        let temp_dir = TempDir::new().unwrap();
+        let sub_dir = temp_dir.path().join("helpers");
+        fs::create_dir(&sub_dir).unwrap();
+        let mod_rs = sub_dir.join("mod.rs");
+        fs::write(&mod_rs, "pub fn helper() {}\n").unwrap();
+        (temp_dir, mod_rs)
+    }
 
-/// Creates a project directory with one file that has analyzer findings.
-fn dirty_project() -> (TempDir, PathBuf) {
-    let temp_dir = TempDir::new().unwrap();
-    let file = write_file(temp_dir.path(), "dirty.rs", DIRTY_SOURCE);
-    (temp_dir, file)
-}
+    /// Creates a project directory with one file that has analyzer findings.
+    fn dirty_project() -> (TempDir, PathBuf) {
+        let temp_dir = TempDir::new().unwrap();
+        let file = write_file(temp_dir.path(), "dirty.rs", DIRTY_SOURCE);
+        (temp_dir, file)
+    }
 
-/// Writes a split configuration file and returns its path.
-fn write_config(dir: &Path, body: &str) -> PathBuf {
-    let path = dir.join("split.toml");
-    fs::write(&path, body).unwrap();
-    path
-}
+    /// Writes a split configuration file and returns its path.
+    fn write_config(dir: &Path, body: &str) -> PathBuf {
+        let path = dir.join("split.toml");
+        fs::write(&path, body).unwrap();
+        path
+    }
 
-#[test]
-fn completion_config_supports_fish_bash_and_zsh() {
-    let fish = completion_config("fish").unwrap();
-    assert!(matches!(fish.0, Shell::Fish));
-    assert_eq!(fish.2, "cargo.fish");
-    assert!(fish.1.ends_with("fish/completions"));
+    #[test]
+    fn completion_config_supports_fish_bash_and_zsh() {
+        let fish = completion_config("fish").unwrap();
+        assert!(matches!(fish.0, Shell::Fish));
+        assert_eq!(fish.2, "cargo.fish");
+        assert!(fish.1.ends_with("fish/completions"));
 
-    let bash = completion_config("bash").unwrap();
-    assert!(matches!(bash.0, Shell::Bash));
-    assert_eq!(bash.2, "cargo-quality");
-    assert!(bash.1.ends_with("bash-completion/completions"));
+        let bash = completion_config("bash").unwrap();
+        assert!(matches!(bash.0, Shell::Bash));
+        assert_eq!(bash.2, "cargo-quality");
+        assert!(bash.1.ends_with("bash-completion/completions"));
 
-    let zsh = completion_config("zsh").unwrap();
-    assert!(matches!(zsh.0, Shell::Zsh));
-    assert_eq!(zsh.2, "_cargo-quality");
-    assert!(zsh.1.ends_with("zsh/site-functions"));
+        let zsh = completion_config("zsh").unwrap();
+        assert!(matches!(zsh.0, Shell::Zsh));
+        assert_eq!(zsh.2, "_cargo-quality");
+        assert!(zsh.1.ends_with("zsh/site-functions"));
 
-    assert!(completion_config("powershell").is_none());
-    assert!(completion_config("").is_none());
-}
+        assert!(completion_config("powershell").is_none());
+        assert!(completion_config("").is_none());
+    }
 
-#[test]
-fn detect_shell_reports_the_shell_basename() {
-    let detected = detect_shell();
-    match std::env::var("SHELL") {
-        Ok(shell) => {
-            let expected = Path::new(&shell)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("sh");
-            assert_eq!(detected, expected);
+    #[test]
+    fn detect_shell_reports_the_shell_basename() {
+        let detected = detect_shell();
+        match std::env::var("SHELL") {
+            Ok(shell) => {
+                let expected = Path::new(&shell)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("sh");
+                assert_eq!(detected, expected);
+            }
+            Err(_) => assert_eq!(detected, "sh")
         }
-        Err(_) => assert_eq!(detected, "sh"),
+        assert!(!detected.is_empty());
     }
-    assert!(!detected.is_empty());
-}
 
-#[test]
-fn home_dir_reflects_the_home_variable() {
-    let detected = home_dir();
-    match std::env::var("HOME") {
-        Ok(value) => assert_eq!(detected, value),
-        Err(_) => assert_eq!(detected, "~"),
+    #[test]
+    fn home_dir_reflects_the_home_variable() {
+        let detected = home_dir();
+        match std::env::var("HOME") {
+            Ok(value) => assert_eq!(detected, value),
+            Err(_) => assert_eq!(detected, "~")
+        }
+        assert!(!detected.is_empty());
     }
-    assert!(!detected.is_empty());
-}
 
-#[test]
-fn xdg_config_home_prefers_the_explicit_variable() {
-    let detected = xdg_config_home();
-    match std::env::var("XDG_CONFIG_HOME") {
-        Ok(value) => assert_eq!(detected, PathBuf::from(value)),
-        Err(_) => assert!(detected.ends_with(".config")),
+    #[test]
+    fn xdg_config_home_prefers_the_explicit_variable() {
+        let detected = xdg_config_home();
+        match std::env::var("XDG_CONFIG_HOME") {
+            Ok(value) => assert_eq!(detected, PathBuf::from(value)),
+            Err(_) => assert!(detected.ends_with(".config"))
+        }
+        assert!(!detected.as_os_str().is_empty());
     }
-    assert!(!detected.as_os_str().is_empty());
-}
 
-#[test]
-fn xdg_data_home_prefers_the_explicit_variable() {
-    let detected = xdg_data_home();
-    match std::env::var("XDG_DATA_HOME") {
-        Ok(value) => assert_eq!(detected, PathBuf::from(value)),
-        Err(_) => assert!(detected.ends_with(".local/share")),
+    #[test]
+    fn xdg_data_home_prefers_the_explicit_variable() {
+        let detected = xdg_data_home();
+        match std::env::var("XDG_DATA_HOME") {
+            Ok(value) => assert_eq!(detected, PathBuf::from(value)),
+            Err(_) => assert!(detected.ends_with(".local/share"))
+        }
+        assert!(!detected.as_os_str().is_empty());
     }
-    assert!(!detected.as_os_str().is_empty());
-}
 
-#[test]
-fn install_generated_completions_writes_a_bash_script() {
-    let temp_dir = TempDir::new().unwrap();
-    let comp_file = temp_dir.path().join("cargo-quality");
-    install_generated_completions(Shell::Bash, &comp_file).unwrap();
-    let content = fs::read_to_string(&comp_file).unwrap();
-    assert!(!content.is_empty());
-    assert!(content.contains("cargo-qual"));
-}
-
-#[test]
-fn install_generated_completions_writes_a_zsh_script() {
-    let temp_dir = TempDir::new().unwrap();
-    let comp_file = temp_dir.path().join("_cargo-quality");
-    install_generated_completions(Shell::Zsh, &comp_file).unwrap();
-    let content = fs::read_to_string(&comp_file).unwrap();
-    assert!(!content.is_empty());
-    assert!(content.contains("cargo-qual"));
-}
-
-#[test]
-fn install_generated_completions_reports_a_missing_directory() {
-    let temp_dir = TempDir::new().unwrap();
-    let comp_file = temp_dir.path().join("missing").join("cargo-quality");
-    let result = install_generated_completions(Shell::Bash, &comp_file);
-    assert!(result.is_err());
-    assert!(!comp_file.exists());
-}
-
-#[test]
-#[should_panic]
-fn install_generated_completions_rejects_unsupported_shells() {
-    let temp_dir = TempDir::new().unwrap();
-    let comp_file = temp_dir.path().join("cargo.fish");
-    let _ = install_generated_completions(Shell::Fish, &comp_file);
-}
-
-#[test]
-fn generate_completions_supports_every_shell() {
-    use clap::CommandFactory;
-
-    let command = QualityArgs::command();
-    let names: Vec<String> = command
-        .get_subcommands()
-        .map(|sub| sub.get_name().to_string())
-        .collect();
-    assert!(names.contains(&"check".to_string()));
-    assert!(names.contains(&"completions".to_string()));
-    assert!(!names.contains(&"missing".to_string()));
-    for shell in [
-        Shell::Bash,
-        Shell::Fish,
-        Shell::Zsh,
-        Shell::PowerShell,
-        Shell::Elvish,
-    ] {
-        generate_completions(shell);
+    #[test]
+    fn install_generated_completions_writes_a_bash_script() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("cargo-quality");
+        install_generated_completions(Shell::Bash, &comp_file).unwrap();
+        let content = fs::read_to_string(&comp_file).unwrap();
+        assert!(!content.is_empty());
+        assert!(content.contains("cargo-qual"));
     }
-}
 
-#[test]
-fn run_mod_rs_reports_when_no_mod_rs_file_exists() {
-    let temp_dir = TempDir::new().unwrap();
-    write_file(temp_dir.path(), "lib.rs", CLEAN_SOURCE);
-    run_mod_rs(temp_dir.path().to_str().unwrap(), false).unwrap();
-    let entries: Vec<_> = fs::read_dir(temp_dir.path()).unwrap().collect();
-    assert_eq!(entries.len(), 1);
-}
-
-#[test]
-fn run_mod_rs_lists_found_files_without_fixing_them() {
-    let (temp_dir, mod_rs) = mod_rs_project();
-    run_mod_rs(temp_dir.path().to_str().unwrap(), false).unwrap();
-    assert!(mod_rs.exists());
-    assert!(!temp_dir.path().join("helpers.rs").exists());
-}
-
-#[test]
-fn run_mod_rs_fixes_found_files() {
-    let (temp_dir, mod_rs) = mod_rs_project();
-    run_mod_rs(temp_dir.path().to_str().unwrap(), true).unwrap();
-    assert!(!mod_rs.exists());
-    let fixed = temp_dir.path().join("helpers.rs");
-    assert!(fixed.exists());
-    assert_eq!(fs::read_to_string(&fixed).unwrap(), "pub fn helper() {}\n");
-}
-
-#[test]
-fn run_mod_rs_keeps_files_when_the_target_exists() {
-    let (temp_dir, mod_rs) = mod_rs_project();
-    let target = temp_dir.path().join("helpers.rs");
-    fs::write(&target, "KEEP\n").unwrap();
-    run_mod_rs(temp_dir.path().to_str().unwrap(), true).unwrap();
-    assert!(mod_rs.exists());
-    assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP\n");
-}
-
-#[test]
-fn check_quality_reports_mod_rs_issues() {
-    let (temp_dir, _mod_rs) = mod_rs_project();
-    let found = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
-    assert!(found.unwrap());
-    let clean_dir = TempDir::new().unwrap();
-    let clean = check_quality(clean_dir.path().to_str().unwrap(), false, None, false);
-    assert!(!clean.unwrap());
-}
-
-#[test]
-fn check_quality_supports_the_mod_rs_analyzer() {
-    let (temp_dir, _mod_rs) = mod_rs_project();
-    let found = check_quality(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        Some("mod_rs"),
-        false,
-    );
-    assert!(found.unwrap());
-    let clean_dir = TempDir::new().unwrap();
-    let clean = check_quality(
-        clean_dir.path().to_str().unwrap(),
-        false,
-        Some("mod_rs"),
-        false,
-    );
-    assert!(!clean.unwrap());
-}
-
-#[test]
-fn check_quality_supports_a_single_analyzer() {
-    let (temp_dir, _file) = dirty_project();
-    let found = check_quality(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        Some("path_import"),
-        false,
-    );
-    assert!(found.unwrap());
-    let clean_dir = TempDir::new().unwrap();
-    write_file(clean_dir.path(), "clean.rs", CLEAN_SOURCE);
-    let clean = check_quality(
-        clean_dir.path().to_str().unwrap(),
-        false,
-        Some("path_import"),
-        false,
-    );
-    assert!(!clean.unwrap());
-}
-
-#[test]
-fn check_quality_reports_unknown_analyzers() {
-    let temp_dir = TempDir::new().unwrap();
-    let result = check_quality(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        Some("missing"),
-        false,
-    );
-    assert!(!result.unwrap());
-}
-
-#[test]
-fn check_quality_supports_verbose_output() {
-    let (temp_dir, _file) = dirty_project();
-    let verbose = check_quality(temp_dir.path().to_str().unwrap(), true, None, false);
-    assert!(verbose.unwrap());
-    let clean_dir = TempDir::new().unwrap();
-    write_file(clean_dir.path(), "clean.rs", CLEAN_SOURCE);
-    let quiet = check_quality(clean_dir.path().to_str().unwrap(), false, None, false);
-    assert!(!quiet.unwrap());
-}
-
-#[test]
-fn check_command_maps_findings_to_the_exit_code() {
-    let (temp_dir, _file) = dirty_project();
-    let dirty = check_command(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        Some("path_import"),
-        false,
-    );
-    assert_eq!(dirty.unwrap(), 1);
-    let clean_dir = TempDir::new().unwrap();
-    write_file(clean_dir.path(), "clean.rs", CLEAN_SOURCE);
-    let clean = check_command(clean_dir.path().to_str().unwrap(), false, None, false);
-    assert_eq!(clean.unwrap(), 0);
-}
-
-#[test]
-fn fix_quality_applies_the_selected_analyzer() {
-    let (temp_dir, file) = dirty_project();
-    fix_quality(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        Some("path_import"),
-    )
-    .unwrap();
-    let content = fs::read_to_string(&file).unwrap();
-    assert!(content.contains("use std::fs::read_to_string;"));
-    assert!(!content.contains("std::fs::read_to_string(\"f\")"));
-}
-
-#[test]
-fn fix_quality_reports_unknown_analyzers() {
-    let (temp_dir, file) = dirty_project();
-    let before = fs::read_to_string(&file).unwrap();
-    fix_quality(temp_dir.path().to_str().unwrap(), false, Some("missing")).unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-}
-
-#[test]
-fn fix_quality_keeps_files_in_dry_run_mode() {
-    let (temp_dir, file) = dirty_project();
-    let before = fs::read_to_string(&file).unwrap();
-    fix_quality(temp_dir.path().to_str().unwrap(), true, None).unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-}
-
-#[test]
-fn fix_quality_fixes_mod_rs_files() {
-    let (temp_dir, mod_rs) = mod_rs_project();
-    fix_quality(temp_dir.path().to_str().unwrap(), false, Some("mod_rs")).unwrap();
-    assert!(!mod_rs.exists());
-    assert!(temp_dir.path().join("helpers.rs").exists());
-}
-
-#[test]
-fn fix_quality_keeps_mod_rs_files_in_dry_run_mode() {
-    let (temp_dir, mod_rs) = mod_rs_project();
-    fix_quality(temp_dir.path().to_str().unwrap(), true, Some("mod_rs")).unwrap();
-    assert!(mod_rs.exists());
-    assert!(!temp_dir.path().join("helpers.rs").exists());
-}
-
-#[test]
-fn fix_quality_keeps_mod_rs_files_when_the_target_exists() {
-    let (temp_dir, mod_rs) = mod_rs_project();
-    let target = temp_dir.path().join("helpers.rs");
-    fs::write(&target, "KEEP\n").unwrap();
-    fix_quality(temp_dir.path().to_str().unwrap(), false, Some("mod_rs")).unwrap();
-    assert!(mod_rs.exists());
-    assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP\n");
-}
-
-#[test]
-fn format_quality_applies_all_analyzers() {
-    let (temp_dir, file) = dirty_project();
-    format_quality(temp_dir.path().to_str().unwrap()).unwrap();
-    let content = fs::read_to_string(&file).unwrap();
-    assert!(content.contains("use std::fs::read_to_string;"));
-    assert!(!content.contains("std::fs::read_to_string(\"f\")"));
-}
-
-#[test]
-fn run_diff_supports_a_single_analyzer() {
-    let (temp_dir, _file) = dirty_project();
-    run_diff(
-        temp_dir.path().to_str().unwrap(),
-        true,
-        false,
-        Some("path_import"),
-        false,
-    )
-    .unwrap();
-}
-
-#[test]
-fn run_diff_reports_unknown_analyzers() {
-    let (temp_dir, file) = dirty_project();
-    let before = fs::read_to_string(&file).unwrap();
-    run_diff(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        false,
-        Some("missing"),
-        false,
-    )
-    .unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-}
-
-#[test]
-#[cfg(unix)]
-fn run_diff_skips_paths_that_are_not_utf8() {
-    use std::os::unix::ffi::OsStringExt;
-
-    let temp_dir = TempDir::new().unwrap();
-    let name = std::ffi::OsString::from_vec(vec![b'i', b'n', b'v', 0x80, b'.', b'r', b's']);
-    let file = temp_dir.path().join(name);
-    fs::write(&file, CLEAN_SOURCE).unwrap();
-    run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false).unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), CLEAN_SOURCE);
-}
-
-#[test]
-fn run_split_rejects_directories_without_recursive_mode() {
-    let temp_dir = TempDir::new().unwrap();
-    write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
-    let result = run_split(
-        temp_dir.path().to_str().unwrap(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        false,
-        None,
-        None,
-    );
-    let error = result.unwrap_err();
-    assert!(error.to_string().contains("--recursive"));
-}
-
-#[test]
-fn run_split_previews_a_single_file_without_writing() {
-    let temp_dir = TempDir::new().unwrap();
-    let file = write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
-    let before = fs::read_to_string(&file).unwrap();
-    run_split(
-        file.to_str().unwrap(),
-        Some(1),
-        None,
-        None,
-        None,
-        None,
-        true,
-        false,
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-    assert!(!temp_dir.path().join("small").exists());
-}
-
-#[test]
-fn run_split_previews_a_directory_without_writing() {
-    let temp_dir = TempDir::new().unwrap();
-    let file = write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
-    let before = fs::read_to_string(&file).unwrap();
-    run_split(
-        temp_dir.path().to_str().unwrap(),
-        Some(1),
-        None,
-        None,
-        None,
-        None,
-        true,
-        true,
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-    assert!(!temp_dir.path().join("small").exists());
-}
-
-#[test]
-fn run_split_keeps_files_below_the_threshold() {
-    let temp_dir = TempDir::new().unwrap();
-    let file = write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
-    let before = fs::read_to_string(&file).unwrap();
-    run_split(
-        file.to_str().unwrap(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        false,
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-    assert!(!temp_dir.path().join("small").exists());
-}
-
-#[test]
-fn run_split_uses_pure_lines_when_requested() {
-    let temp_dir = TempDir::new().unwrap();
-    let source = "/// Doc\n/// More\npub fn value() -> i32 {\n    42\n}\n";
-    let file = write_file(temp_dir.path(), "documented.rs", source);
-    let before = fs::read_to_string(&file).unwrap();
-    run_split(
-        file.to_str().unwrap(),
-        Some(3),
-        None,
-        None,
-        None,
-        None,
-        false,
-        false,
-        Some(true),
-        None,
-    )
-    .unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-    assert!(!temp_dir.path().join("documented").exists());
-}
-
-#[test]
-fn run_split_applies_a_split_from_a_config_file() {
-    let temp_dir = TempDir::new().unwrap();
-    let source = "pub struct Alpha;\npub struct Beta;\npub fn helper() -> i32 {\n    42\n}\n";
-    let file = write_file(temp_dir.path(), "large.rs", source);
-    let config = write_config(
-        temp_dir.path(),
-        "max_lines = 2\nformat = false\nverify = false\n",
-    );
-    run_split(
-        file.to_str().unwrap(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        false,
-        None,
-        config.to_str().unwrap(),
-    )
-    .unwrap();
-    let parent = fs::read_to_string(&file).unwrap();
-    assert!(parent.contains("mod "));
-    let module_dir = temp_dir.path().join("large");
-    assert!(module_dir.is_dir());
-    let mut combined = parent;
-    for entry in fs::read_dir(&module_dir).unwrap() {
-        let entry = entry.unwrap();
-        combined.push_str(&fs::read_to_string(entry.path()).unwrap());
+    #[test]
+    fn install_generated_completions_writes_a_zsh_script() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("_cargo-quality");
+        install_generated_completions(Shell::Zsh, &comp_file).unwrap();
+        let content = fs::read_to_string(&comp_file).unwrap();
+        assert!(!content.is_empty());
+        assert!(content.contains("cargo-qual"));
     }
-    assert!(combined.contains("pub struct Alpha;"));
-}
 
-#[test]
-fn run_split_applies_cli_overrides_over_the_config_file() {
-    let temp_dir = TempDir::new().unwrap();
-    let source = "pub struct Alpha;\npub struct Beta;\n";
-    let file = write_file(temp_dir.path(), "large.rs", source);
-    let config = write_config(
-        temp_dir.path(),
-        "max_lines = 1000\nformat = false\nverify = false\n",
-    );
-    run_split(
-        file.to_str().unwrap(),
-        Some(1),
-        None,
-        Some("one-per-file".to_string()),
-        Some(true),
-        Some(false),
-        false,
-        false,
-        None,
-        config.to_str().unwrap(),
-    )
-    .unwrap();
-    assert!(temp_dir.path().join("large").is_dir());
-}
+    #[test]
+    fn install_generated_completions_reports_a_missing_directory() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("missing").join("cargo-quality");
+        let result = install_generated_completions(Shell::Bash, &comp_file);
+        assert!(result.is_err());
+        assert!(!comp_file.exists());
+    }
 
-#[test]
-fn run_split_recursive_applies_a_split_to_a_directory() {
-    let temp_dir = TempDir::new().unwrap();
-    write_file(
-        temp_dir.path(),
-        "large.rs",
-        "pub struct Alpha;\npub struct Beta;\n",
-    );
-    let config = write_config(
-        temp_dir.path(),
-        "max_lines = 1\nformat = false\nverify = false\n",
-    );
-    run_split(
-        temp_dir.path().to_str().unwrap(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        true,
-        None,
-        config.to_str().unwrap(),
-    )
-    .unwrap();
-    assert!(temp_dir.path().join("large").is_dir());
-}
+    #[test]
+    #[should_panic]
+    fn install_generated_completions_rejects_unsupported_shells() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("cargo.fish");
+        let _ = install_generated_completions(Shell::Fish, &comp_file);
+    }
 
-#[test]
-fn run_split_rejects_an_invalid_config_file() {
-    let temp_dir = TempDir::new().unwrap();
-    let file = write_file(temp_dir.path(), "large.rs", "pub struct Alpha;\n");
-    let before = fs::read_to_string(&file).unwrap();
-    let config = write_config(temp_dir.path(), "strategy = \"bogus\"\n");
-    let result = run_split(
-        file.to_str().unwrap(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        false,
-        None,
-        config.to_str().unwrap(),
-    );
-    assert!(result.is_err());
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-}
+    #[test]
+    fn generate_completions_supports_every_shell() {
+        use clap::CommandFactory;
 
-#[test]
-fn run_split_rejects_a_missing_config_file() {
-    let temp_dir = TempDir::new().unwrap();
-    let file = write_file(temp_dir.path(), "large.rs", "pub struct Alpha;\n");
-    let missing = temp_dir.path().join("missing.toml");
-    let result = run_split(
-        file.to_str().unwrap(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        false,
-        None,
-        missing.to_str().unwrap(),
-    );
-    assert!(result.is_err());
-    assert!(!missing.exists());
-}
+        let command = QualityArgs::command();
+        let names: Vec<String> = command
+            .get_subcommands()
+            .map(|sub| sub.get_name().to_string())
+            .collect();
+        assert!(names.contains(&"check".to_string()));
+        assert!(names.contains(&"completions".to_string()));
+        assert!(!names.contains(&"missing".to_string()));
+        for shell in [
+            Shell::Bash,
+            Shell::Fish,
+            Shell::Zsh,
+            Shell::PowerShell,
+            Shell::Elvish
+        ] {
+            generate_completions(shell);
+        }
+    }
 
-#[test]
-fn run_lines_counts_a_single_file() {
-    let temp_dir = TempDir::new().unwrap();
-    let file = write_file(temp_dir.path(), "sample.rs", CLEAN_SOURCE);
-    let result = run_lines(
-        file.to_str().unwrap(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        0,
-        "path",
-        "text",
-    );
-    assert!(result.is_ok());
-}
+    #[test]
+    fn run_mod_rs_reports_when_no_mod_rs_file_exists() {
+        let temp_dir = TempDir::new().unwrap();
+        write_file(temp_dir.path(), "lib.rs", CLEAN_SOURCE);
+        run_mod_rs(temp_dir.path().to_str().unwrap(), false).unwrap();
+        let entries: Vec<_> = fs::read_dir(temp_dir.path()).unwrap().collect();
+        assert_eq!(entries.len(), 1);
+    }
 
-#[test]
-fn run_lines_reports_a_directory_as_json() {
-    let temp_dir = TempDir::new().unwrap();
-    write_file(temp_dir.path(), "a.rs", CLEAN_SOURCE);
-    write_file(temp_dir.path(), "b.rs", CLEAN_SOURCE);
-    let result = run_lines(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        0,
-        "total",
-        "json",
-    );
-    assert!(result.is_ok());
-}
+    #[test]
+    fn run_mod_rs_lists_found_files_without_fixing_them() {
+        let (temp_dir, mod_rs) = mod_rs_project();
+        run_mod_rs(temp_dir.path().to_str().unwrap(), false).unwrap();
+        assert!(mod_rs.exists());
+        assert!(!temp_dir.path().join("helpers.rs").exists());
+    }
 
-#[test]
-fn run_lines_sorts_by_pure_lines() {
-    let temp_dir = TempDir::new().unwrap();
-    write_file(temp_dir.path(), "a.rs", CLEAN_SOURCE);
-    write_file(temp_dir.path(), "b.rs", DIRTY_SOURCE);
-    let result = run_lines(
-        temp_dir.path().to_str().unwrap(),
-        true,
-        true,
-        true,
-        true,
-        true,
-        0,
-        "pure",
-        "text",
-    );
-    assert!(result.is_ok());
-}
+    #[test]
+    fn run_mod_rs_fixes_found_files() {
+        let (temp_dir, mod_rs) = mod_rs_project();
+        run_mod_rs(temp_dir.path().to_str().unwrap(), true).unwrap();
+        assert!(!mod_rs.exists());
+        let fixed = temp_dir.path().join("helpers.rs");
+        assert!(fixed.exists());
+        assert_eq!(fs::read_to_string(&fixed).unwrap(), "pub fn helper() {}\n");
+    }
 
-#[test]
-fn run_lines_filters_files_by_minimum_lines() {
-    let temp_dir = TempDir::new().unwrap();
-    write_file(temp_dir.path(), "a.rs", CLEAN_SOURCE);
-    let result = run_lines(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        100,
-        "path",
-        "text",
-    );
-    assert!(result.is_ok());
-}
+    #[test]
+    fn run_mod_rs_keeps_files_when_the_target_exists() {
+        let (temp_dir, mod_rs) = mod_rs_project();
+        let target = temp_dir.path().join("helpers.rs");
+        fs::write(&target, "KEEP\n").unwrap();
+        run_mod_rs(temp_dir.path().to_str().unwrap(), true).unwrap();
+        assert!(mod_rs.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP\n");
+    }
 
-#[test]
-fn run_lines_ignores_non_rust_files() {
-    let temp_dir = TempDir::new().unwrap();
-    fs::write(temp_dir.path().join("notes.txt"), "text\n").unwrap();
-    let result = run_lines(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        0,
-        "path",
-        "text",
-    );
-    assert!(result.is_ok());
-}
+    #[test]
+    fn check_quality_reports_mod_rs_issues() {
+        let (temp_dir, _mod_rs) = mod_rs_project();
+        let found = check_quality(temp_dir.path().to_str().unwrap(), false, None, false);
+        assert!(found.unwrap());
+        let clean_dir = TempDir::new().unwrap();
+        let clean = check_quality(clean_dir.path().to_str().unwrap(), false, None, false);
+        assert!(!clean.unwrap());
+    }
 
-#[test]
-fn run_lines_handles_an_empty_directory() {
-    let temp_dir = TempDir::new().unwrap();
-    let result = run_lines(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        0,
-        "path",
-        "json",
-    );
-    assert!(result.is_ok());
-}
+    #[test]
+    fn check_quality_supports_the_mod_rs_analyzer() {
+        let (temp_dir, _mod_rs) = mod_rs_project();
+        let found = check_quality(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            Some("mod_rs"),
+            false
+        );
+        assert!(found.unwrap());
+        let clean_dir = TempDir::new().unwrap();
+        let clean = check_quality(
+            clean_dir.path().to_str().unwrap(),
+            false,
+            Some("mod_rs"),
+            false
+        );
+        assert!(!clean.unwrap());
+    }
 
-#[test]
-fn run_lines_rejects_files_that_are_not_valid_rust() {
-    let temp_dir = TempDir::new().unwrap();
-    write_file(temp_dir.path(), "bad.rs", "fn main( {\n");
-    let result = run_lines(
-        temp_dir.path().to_str().unwrap(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        0,
-        "path",
-        "text",
-    );
-    assert!(result.is_err());
-}
+    #[test]
+    fn check_quality_supports_a_single_analyzer() {
+        let (temp_dir, _file) = dirty_project();
+        let found = check_quality(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            Some("path_import"),
+            false
+        );
+        assert!(found.unwrap());
+        let clean_dir = TempDir::new().unwrap();
+        write_file(clean_dir.path(), "clean.rs", CLEAN_SOURCE);
+        let clean = check_quality(
+            clean_dir.path().to_str().unwrap(),
+            false,
+            Some("path_import"),
+            false
+        );
+        assert!(!clean.unwrap());
+    }
+
+    #[test]
+    fn check_quality_reports_unknown_analyzers() {
+        let temp_dir = TempDir::new().unwrap();
+        let result = check_quality(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            Some("missing"),
+            false
+        );
+        assert!(!result.unwrap());
+    }
+
+    #[test]
+    fn check_quality_supports_verbose_output() {
+        let (temp_dir, _file) = dirty_project();
+        let verbose = check_quality(temp_dir.path().to_str().unwrap(), true, None, false);
+        assert!(verbose.unwrap());
+        let clean_dir = TempDir::new().unwrap();
+        write_file(clean_dir.path(), "clean.rs", CLEAN_SOURCE);
+        let quiet = check_quality(clean_dir.path().to_str().unwrap(), false, None, false);
+        assert!(!quiet.unwrap());
+    }
+
+    #[test]
+    fn check_command_maps_findings_to_the_exit_code() {
+        let (temp_dir, _file) = dirty_project();
+        let dirty = check_command(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            Some("path_import"),
+            false
+        );
+        assert_eq!(dirty.unwrap(), 1);
+        let clean_dir = TempDir::new().unwrap();
+        write_file(clean_dir.path(), "clean.rs", CLEAN_SOURCE);
+        let clean = check_command(clean_dir.path().to_str().unwrap(), false, None, false);
+        assert_eq!(clean.unwrap(), 0);
+    }
+
+    #[test]
+    fn fix_quality_applies_the_selected_analyzer() {
+        let (temp_dir, file) = dirty_project();
+        fix_quality(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            Some("path_import")
+        )
+        .unwrap();
+        let content = fs::read_to_string(&file).unwrap();
+        assert!(content.contains("use std::fs::read_to_string;"));
+        assert!(!content.contains("std::fs::read_to_string(\"f\")"));
+    }
+
+    #[test]
+    fn fix_quality_reports_unknown_analyzers() {
+        let (temp_dir, file) = dirty_project();
+        let before = fs::read_to_string(&file).unwrap();
+        fix_quality(temp_dir.path().to_str().unwrap(), false, Some("missing")).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn fix_quality_keeps_files_in_dry_run_mode() {
+        let (temp_dir, file) = dirty_project();
+        let before = fs::read_to_string(&file).unwrap();
+        fix_quality(temp_dir.path().to_str().unwrap(), true, None).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn fix_quality_fixes_mod_rs_files() {
+        let (temp_dir, mod_rs) = mod_rs_project();
+        fix_quality(temp_dir.path().to_str().unwrap(), false, Some("mod_rs")).unwrap();
+        assert!(!mod_rs.exists());
+        assert!(temp_dir.path().join("helpers.rs").exists());
+    }
+
+    #[test]
+    fn fix_quality_keeps_mod_rs_files_in_dry_run_mode() {
+        let (temp_dir, mod_rs) = mod_rs_project();
+        fix_quality(temp_dir.path().to_str().unwrap(), true, Some("mod_rs")).unwrap();
+        assert!(mod_rs.exists());
+        assert!(!temp_dir.path().join("helpers.rs").exists());
+    }
+
+    #[test]
+    fn fix_quality_keeps_mod_rs_files_when_the_target_exists() {
+        let (temp_dir, mod_rs) = mod_rs_project();
+        let target = temp_dir.path().join("helpers.rs");
+        fs::write(&target, "KEEP\n").unwrap();
+        fix_quality(temp_dir.path().to_str().unwrap(), false, Some("mod_rs")).unwrap();
+        assert!(mod_rs.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP\n");
+    }
+
+    #[test]
+    fn format_quality_applies_all_analyzers() {
+        let (temp_dir, file) = dirty_project();
+        format_quality(temp_dir.path().to_str().unwrap()).unwrap();
+        let content = fs::read_to_string(&file).unwrap();
+        assert!(content.contains("use std::fs::read_to_string;"));
+        assert!(!content.contains("std::fs::read_to_string(\"f\")"));
+    }
+
+    #[test]
+    fn run_diff_supports_a_single_analyzer() {
+        let (temp_dir, _file) = dirty_project();
+        run_diff(
+            temp_dir.path().to_str().unwrap(),
+            true,
+            false,
+            Some("path_import"),
+            false
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn run_diff_reports_unknown_analyzers() {
+        let (temp_dir, file) = dirty_project();
+        let before = fs::read_to_string(&file).unwrap();
+        run_diff(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            false,
+            Some("missing"),
+            false
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn run_diff_skips_paths_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let temp_dir = TempDir::new().unwrap();
+        let name = std::ffi::OsString::from_vec(vec![b'i', b'n', b'v', 0x80, b'.', b'r', b's']);
+        let file = temp_dir.path().join(name);
+        fs::write(&file, CLEAN_SOURCE).unwrap();
+        run_diff(temp_dir.path().to_str().unwrap(), false, false, None, false).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), CLEAN_SOURCE);
+    }
+
+    #[test]
+    fn run_split_rejects_directories_without_recursive_mode() {
+        let temp_dir = TempDir::new().unwrap();
+        write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
+        let result = run_split(
+            temp_dir.path().to_str().unwrap(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            None
+        );
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("--recursive"));
+    }
+
+    #[test]
+    fn run_split_previews_a_single_file_without_writing() {
+        let temp_dir = TempDir::new().unwrap();
+        let file = write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
+        let before = fs::read_to_string(&file).unwrap();
+        run_split(
+            file.to_str().unwrap(),
+            Some(1),
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            None,
+            None
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        assert!(!temp_dir.path().join("small").exists());
+    }
+
+    #[test]
+    fn run_split_previews_a_directory_without_writing() {
+        let temp_dir = TempDir::new().unwrap();
+        let file = write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
+        let before = fs::read_to_string(&file).unwrap();
+        run_split(
+            temp_dir.path().to_str().unwrap(),
+            Some(1),
+            None,
+            None,
+            None,
+            None,
+            true,
+            true,
+            None,
+            None
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        assert!(!temp_dir.path().join("small").exists());
+    }
+
+    #[test]
+    fn run_split_keeps_files_below_the_threshold() {
+        let temp_dir = TempDir::new().unwrap();
+        let file = write_file(temp_dir.path(), "small.rs", CLEAN_SOURCE);
+        let before = fs::read_to_string(&file).unwrap();
+        run_split(
+            file.to_str().unwrap(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            None
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        assert!(!temp_dir.path().join("small").exists());
+    }
+
+    #[test]
+    fn run_split_uses_pure_lines_when_requested() {
+        let temp_dir = TempDir::new().unwrap();
+        let source = "/// Doc\n/// More\npub fn value() -> i32 {\n    42\n}\n";
+        let file = write_file(temp_dir.path(), "documented.rs", source);
+        let before = fs::read_to_string(&file).unwrap();
+        run_split(
+            file.to_str().unwrap(),
+            Some(3),
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Some(true),
+            None
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        assert!(!temp_dir.path().join("documented").exists());
+    }
+
+    #[test]
+    fn run_split_applies_a_split_from_a_config_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let source = "pub struct Alpha;\npub struct Beta;\npub fn helper() -> i32 {\n    42\n}\n";
+        let file = write_file(temp_dir.path(), "large.rs", source);
+        let config = write_config(
+            temp_dir.path(),
+            "max_lines = 2\nformat = false\nverify = false\n"
+        );
+        run_split(
+            file.to_str().unwrap(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            config.to_str().unwrap()
+        )
+        .unwrap();
+        let parent = fs::read_to_string(&file).unwrap();
+        assert!(parent.contains("mod "));
+        let module_dir = temp_dir.path().join("large");
+        assert!(module_dir.is_dir());
+        let mut combined = parent;
+        for entry in fs::read_dir(&module_dir).unwrap() {
+            let entry = entry.unwrap();
+            combined.push_str(&fs::read_to_string(entry.path()).unwrap());
+        }
+        assert!(combined.contains("pub struct Alpha;"));
+    }
+
+    #[test]
+    fn run_split_applies_cli_overrides_over_the_config_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let source = "pub struct Alpha;\npub struct Beta;\n";
+        let file = write_file(temp_dir.path(), "large.rs", source);
+        let config = write_config(
+            temp_dir.path(),
+            "max_lines = 1000\nformat = false\nverify = false\n"
+        );
+        run_split(
+            file.to_str().unwrap(),
+            Some(1),
+            None,
+            Some("one-per-file".to_string()),
+            Some(true),
+            Some(false),
+            false,
+            false,
+            None,
+            config.to_str().unwrap()
+        )
+        .unwrap();
+        assert!(temp_dir.path().join("large").is_dir());
+    }
+
+    #[test]
+    fn run_split_recursive_applies_a_split_to_a_directory() {
+        let temp_dir = TempDir::new().unwrap();
+        write_file(
+            temp_dir.path(),
+            "large.rs",
+            "pub struct Alpha;\npub struct Beta;\n"
+        );
+        let config = write_config(
+            temp_dir.path(),
+            "max_lines = 1\nformat = false\nverify = false\n"
+        );
+        run_split(
+            temp_dir.path().to_str().unwrap(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+            None,
+            config.to_str().unwrap()
+        )
+        .unwrap();
+        assert!(temp_dir.path().join("large").is_dir());
+    }
+
+    #[test]
+    fn run_split_rejects_an_invalid_config_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let file = write_file(temp_dir.path(), "large.rs", "pub struct Alpha;\n");
+        let before = fs::read_to_string(&file).unwrap();
+        let config = write_config(temp_dir.path(), "strategy = \"bogus\"\n");
+        let result = run_split(
+            file.to_str().unwrap(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            config.to_str().unwrap()
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn run_split_rejects_a_missing_config_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let file = write_file(temp_dir.path(), "large.rs", "pub struct Alpha;\n");
+        let missing = temp_dir.path().join("missing.toml");
+        let result = run_split(
+            file.to_str().unwrap(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            missing.to_str().unwrap()
+        );
+        assert!(result.is_err());
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn run_lines_counts_a_single_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let file = write_file(temp_dir.path(), "sample.rs", CLEAN_SOURCE);
+        let result = run_lines(
+            file.to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            0,
+            "path",
+            "text"
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn run_lines_reports_a_directory_as_json() {
+        let temp_dir = TempDir::new().unwrap();
+        write_file(temp_dir.path(), "a.rs", CLEAN_SOURCE);
+        write_file(temp_dir.path(), "b.rs", CLEAN_SOURCE);
+        let result = run_lines(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            0,
+            "total",
+            "json"
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn run_lines_sorts_by_pure_lines() {
+        let temp_dir = TempDir::new().unwrap();
+        write_file(temp_dir.path(), "a.rs", CLEAN_SOURCE);
+        write_file(temp_dir.path(), "b.rs", DIRTY_SOURCE);
+        let result = run_lines(
+            temp_dir.path().to_str().unwrap(),
+            true,
+            true,
+            true,
+            true,
+            true,
+            0,
+            "pure",
+            "text"
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn run_lines_filters_files_by_minimum_lines() {
+        let temp_dir = TempDir::new().unwrap();
+        write_file(temp_dir.path(), "a.rs", CLEAN_SOURCE);
+        let result = run_lines(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            100,
+            "path",
+            "text"
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn run_lines_ignores_non_rust_files() {
+        let temp_dir = TempDir::new().unwrap();
+        fs::write(temp_dir.path().join("notes.txt"), "text\n").unwrap();
+        let result = run_lines(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            0,
+            "path",
+            "text"
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn run_lines_handles_an_empty_directory() {
+        let temp_dir = TempDir::new().unwrap();
+        let result = run_lines(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            0,
+            "path",
+            "json"
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn run_lines_rejects_files_that_are_not_valid_rust() {
+        let temp_dir = TempDir::new().unwrap();
+        write_file(temp_dir.path(), "bad.rs", "fn main( {\n");
+        let result = run_lines(
+            temp_dir.path().to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            0,
+            "path",
+            "text"
+        );
+        assert!(result.is_err());
+    }
 }

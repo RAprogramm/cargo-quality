@@ -19,7 +19,7 @@ use crate::{
     splitter::{
         classify::{
             ItemClass, ReExport, VisEdit, classify, extract_test_functions,
-            extract_tests_from_module, is_test_module
+            extract_tests_from_module, is_test_module, to_snake
         },
         cluster::{ClusterConfig, cluster_items},
         config::SplitConfig,
@@ -66,7 +66,24 @@ pub struct SplitPlan {
     pub files:            Vec<GroupFile>,
     /// Names of macro_rules! definitions that are used by moved items
     /// and need #[macro_export] added.
-    pub macros_to_export: Vec<String>
+    pub macros_to_export: Vec<String>,
+    /// Impl blocks that should be transformed into facades.
+    pub impl_facades:     Vec<ImplFacadePlan>
+}
+
+/// Plan for transforming an impl block into a facade.
+#[derive(Debug, Clone)]
+pub struct ImplFacadePlan {
+    /// Original span of the impl block
+    pub span:          (usize, usize),
+    /// Self type name (e.g., "Foo")
+    pub self_type:     String,
+    /// Whether this is a trait impl
+    pub is_trait_impl: bool,
+    /// Trait name if trait impl
+    pub trait_name:    Option<String>,
+    /// Methods to re-export
+    pub methods:       Vec<String>
 }
 
 /// Determine how the file owns its submodules.
@@ -126,7 +143,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         let line_count = src[start..end].lines().count();
         let (name, item_type) = item_info(item);
         item_infos.push((name, item_type, (start, end), line_count));
-        let class = classify(item)?;
+        let class = classify(item, src)?;
         item_classes.push(class);
     }
     let graph = build_graph(&file.items)?;
@@ -142,7 +159,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     }
     let mut macros_to_export = Vec::new();
     for (idx, class) in item_classes.iter().enumerate() {
-        if let ItemClass::Move(_) = class {
+        if matches!(class, ItemClass::Move(_) | ItemClass::ImplFacade(_)) {
             let from_id = ItemId(idx);
             for edge in graph.outgoing(from_id) {
                 if let Some(macro_name) = macro_names
@@ -164,6 +181,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     let mut files = Vec::new();
     let mut moved = Vec::new();
     let mut delete_ranges = Vec::new();
+    let mut impl_facades = Vec::new();
     struct RawItem {
         group:           String,
         leading_comment: String,
@@ -207,29 +225,94 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         let end_ext = extend_trailing_comment(src, end);
         consumed_end = end_ext;
         let class = &item_classes[order];
-        if let ItemClass::Move(info) = class {
-            let group_name = group_for_order
-                .get(&order)
-                .cloned()
-                .unwrap_or_else(|| info.group.clone());
-            let leading_comment = src[lead_start..start].to_string();
-            let text = src[start..end_ext].to_string();
-            let vis_edits = info
-                .vis_edits_abs
-                .iter()
-                .map(|e| e.clone().to_relative(start))
-                .collect();
-            let reexport = info.reexport.clone();
-            raws.push(RawItem {
-                group: group_name,
-                leading_comment,
-                text,
-                vis_edits,
-                reexport,
-                order,
-                _delete: (lead_start, end_ext)
-            });
-            delete_ranges.push((lead_start, end_ext));
+        match class {
+            ItemClass::Move(info) => {
+                let group_name = group_for_order
+                    .get(&order)
+                    .cloned()
+                    .unwrap_or_else(|| info.group.clone());
+                let leading_comment = src[lead_start..start].to_string();
+                let text = src[start..end_ext].to_string();
+                let vis_edits = info
+                    .vis_edits_abs
+                    .iter()
+                    .map(|e| e.clone().to_relative(start))
+                    .collect();
+                let reexport = info.reexport.clone();
+                raws.push(RawItem {
+                    group: group_name,
+                    leading_comment,
+                    text,
+                    vis_edits,
+                    reexport,
+                    order,
+                    _delete: (lead_start, end_ext)
+                });
+                delete_ranges.push((lead_start, end_ext));
+            }
+            ItemClass::ImplFacade(facade_info) => {
+                // For impl facade, we keep the impl block in parent (as facade)
+                // and create separate moved items for each method
+
+                // The impl block itself stays in parent - we don't delete it
+                // But we need to transform it into a facade
+
+                // Create moved items for each method (for child modules)
+                // But DON'T add to delete_ranges - the facade replacement will
+                // handle the entire impl block
+                for (method_name, method_span, method_pure_lines) in &facade_info.methods {
+                    let method_start = method_span.0;
+                    let method_end = method_span.1;
+                    let method_lead_start = leading_comment_start(src, consumed_end, method_start);
+                    let method_end_ext = extend_trailing_comment(src, method_end);
+
+                    let leading_comment = src[method_lead_start..method_start].to_string();
+                    let text = src[method_start..method_end_ext].to_string();
+
+                    // Create a synthetic MoveInfo for this method
+                    let group = format!("{}_{}", facade_info.self_type, to_snake(method_name));
+                    let reexport = Some(crate::splitter::classify::ReExport {
+                        vis:       "pub".to_string(),
+                        name:      method_name.clone(),
+                        cfg_attrs: Vec::new()
+                    });
+
+                    raws.push(RawItem {
+                        group,
+                        leading_comment,
+                        text,
+                        vis_edits: Vec::new(),
+                        reexport,
+                        order,
+                        // Don't delete individual methods - facade replacement
+                        // handles the whole impl block
+                        _delete: (0, 0)
+                    });
+                    // NOTE: Don't add to delete_ranges - facade replacement
+                    // handles the whole impl block
+                }
+
+                // The impl block itself stays in parent - mark it for facade
+                // transformation We'll handle the facade generation in
+                // render.rs For now, don't delete the impl block
+
+                // Collect facade info for render.rs
+                let facade_plan = ImplFacadePlan {
+                    span:          facade_info.span,
+                    self_type:     facade_info.self_type.clone(),
+                    is_trait_impl: facade_info.is_trait_impl,
+                    trait_name:    facade_info.trait_name.clone(),
+                    methods:       facade_info
+                        .methods
+                        .iter()
+                        .map(|(name, _, _)| name.clone())
+                        .collect()
+                };
+                impl_facades.push(facade_plan);
+            }
+            ItemClass::Keep => {
+                // Keep items stay in parent, nothing to do
+            }
         }
     }
     for (mod_order, test_name, group_name) in &test_items {
@@ -286,7 +369,14 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             item_indices
         });
     }
-    let parent_contents = build_parent(src, &mut delete_ranges, &files, &moved, &macros_to_export);
+    let parent_contents = build_parent(
+        src,
+        &mut delete_ranges,
+        &files,
+        &moved,
+        &macros_to_export,
+        &impl_facades
+    );
     Ok(SplitPlan {
         source_path: path.to_path_buf(),
         layout,
@@ -294,7 +384,8 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         parent_contents,
         moved,
         files,
-        macros_to_export
+        macros_to_export,
+        impl_facades
     })
 }
 
@@ -739,12 +830,9 @@ impl<T> Container<T> {
             .moved
             .iter()
             .any(|m| m.text.contains("struct Container"));
-        let impl_moved = plan
-            .moved
-            .iter()
-            .any(|m| m.text.contains("impl<T> Container"));
+        let impl_facade = plan.impl_facades.iter().any(|f| f.self_type == "Container");
         assert!(container_moved);
-        assert!(impl_moved);
+        assert!(impl_facade);
 
         // Child file should have proper generics
         for file in &plan.files {
@@ -782,14 +870,14 @@ impl Iterator for MyIter {
         };
         let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
 
-        // Trait and impl should be moved
+        // Trait should be moved, impl should be facade
         let trait_moved = plan.moved.iter().any(|m| m.text.contains("trait Iterator"));
-        let impl_moved = plan
-            .moved
+        let impl_facade = plan
+            .impl_facades
             .iter()
-            .any(|m| m.text.contains("impl Iterator for MyIter"));
+            .any(|f| f.self_type == "MyIter" && f.trait_name.as_deref() == Some("Iterator"));
         assert!(trait_moved);
-        assert!(impl_moved);
+        assert!(impl_facade);
     }
 
     #[test]
@@ -837,9 +925,9 @@ impl Данные {
 
         // Unicode identifiers should work
         let struct_moved = plan.moved.iter().any(|m| m.text.contains("struct Данные"));
-        let impl_moved = plan.moved.iter().any(|m| m.text.contains("impl Данные"));
+        let impl_facade = plan.impl_facades.iter().any(|f| f.self_type == "Данные");
         assert!(struct_moved);
-        assert!(impl_moved);
+        assert!(impl_facade);
     }
 
     #[test]

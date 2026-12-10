@@ -27,7 +27,26 @@ pub enum ItemClass {
     /// Stays in the parent module verbatim (`use`, `mod`, `macro_rules!`, …).
     Keep,
     /// Moves into a child file.
-    Move(MoveInfo)
+    Move(MoveInfo),
+    /// An impl block that should be split method-by-method.
+    /// The impl block stays in parent as a facade, methods move to children.
+    ImplFacade(ImplFacadeInfo)
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplFacadeInfo {
+    /// The self type (e.g., "Foo")
+    pub self_type:       String,
+    /// Whether this is a trait impl
+    pub is_trait_impl:   bool,
+    /// Trait name if trait impl
+    pub trait_name:      Option<String>,
+    /// Original impl block span
+    pub span:            (usize, usize),
+    /// Pure line count of the entire impl block
+    pub pure_line_count: usize,
+    /// Methods to extract (name, span, pure_line_count)
+    pub methods:         Vec<(String, (usize, usize), usize)>
 }
 
 #[derive(Debug, Clone)]
@@ -214,7 +233,24 @@ fn member_edits(item: &Item) -> Vec<AbsVisEdit> {
     edits
 }
 
-pub fn classify(item: &Item) -> Result<ItemClass, AppError> {
+/// Extract methods from an impl block for facade-based splitting.
+fn extract_impl_methods(
+    impl_block: &syn::ItemImpl,
+    src: &str
+) -> Vec<(String, (usize, usize), usize)> {
+    let mut methods = Vec::new();
+    for item in &impl_block.items {
+        if let syn::ImplItem::Fn(method) = item {
+            let span = method.span().byte_range();
+            let (start, end) = (span.start, span.end);
+            let pure_count = src[start..end].lines().count();
+            methods.push((method.sig.ident.to_string(), (start, end), pure_count));
+        }
+    }
+    methods
+}
+
+pub fn classify(item: &Item, src: &str) -> Result<ItemClass, AppError> {
     let mut members = member_edits(item);
     members.extend(pathfix::relative_path_edits(item)?);
     match item {
@@ -290,14 +326,29 @@ pub fn classify(item: &Item) -> Result<ItemClass, AppError> {
             Ok(named(&it.vis, &it.sig.ident, insert, &it.attrs, members))
         }
         Item::Impl(it) => {
-            let group = type_base_ident(&it.self_ty)
-                .map(|s| to_snake(&s))
-                .unwrap_or_else(|| "impls".to_string());
-            Ok(ItemClass::Move(MoveInfo {
-                group,
-                reexport: None,
-                vis_edits_abs: members,
-                path_edits_abs: Vec::new()
+            let self_type = type_base_ident(&it.self_ty).unwrap_or_else(|| "impl".to_string());
+            let is_trait_impl = it.trait_.is_some();
+            let trait_name = if is_trait_impl {
+                it.trait_
+                    .as_ref()
+                    .and_then(|(path, _)| path.segments.last().map(|s| s.ident.to_string()))
+            } else {
+                None
+            };
+            let span = it.span().byte_range();
+            let (start, end) = (span.start, span.end);
+            let pure_line_count = src[start..end].lines().count();
+
+            // Extract methods from the impl block
+            let methods = extract_impl_methods(it, src);
+
+            Ok(ItemClass::ImplFacade(ImplFacadeInfo {
+                self_type,
+                is_trait_impl,
+                trait_name,
+                span: (start, end),
+                pure_line_count,
+                methods
             }))
         }
         _ => Ok(ItemClass::Keep)
@@ -415,7 +466,7 @@ fn named(
     })
 }
 
-fn to_snake(name: &str) -> String {
+pub fn to_snake(name: &str) -> String {
     let mut result = String::with_capacity(name.len());
     for (i, ch) in name.chars().enumerate() {
         if ch.is_uppercase() {
@@ -525,12 +576,13 @@ mod tests {
         let item: Item = parse_quote! {
             pub struct Foo { bar: i32 }
         };
-        match classify(&item).unwrap() {
+        match classify(&item, "").unwrap() {
             ItemClass::Move(info) => {
                 assert_eq!(info.group, "foo");
                 assert!(info.reexport.is_some());
             }
-            ItemClass::Keep => panic!("expected Move")
+            ItemClass::Keep => panic!("expected Move"),
+            ItemClass::ImplFacade(_) => panic!("expected Move, got ImplFacade")
         }
     }
 
@@ -539,13 +591,14 @@ mod tests {
         let item: Item = parse_quote! {
             struct Foo { bar: i32 }
         };
-        match classify(&item).unwrap() {
+        match classify(&item, "").unwrap() {
             ItemClass::Move(info) => {
                 assert_eq!(info.group, "foo");
                 let re = info.reexport.unwrap();
                 assert_eq!(re.vis, "");
             }
-            ItemClass::Keep => panic!("expected Move")
+            ItemClass::Keep => panic!("expected Move"),
+            ItemClass::ImplFacade(_) => panic!("expected Move, got ImplFacade")
         }
     }
 
@@ -554,7 +607,7 @@ mod tests {
         let item: Item = parse_quote! {
             use std::fs::read;
         };
-        assert!(matches!(classify(&item).unwrap(), ItemClass::Keep));
+        assert!(matches!(classify(&item, "").unwrap(), ItemClass::Keep));
     }
 
     #[test]
@@ -562,7 +615,7 @@ mod tests {
         let item: Item = parse_quote! {
             mod inner;
         };
-        assert!(matches!(classify(&item).unwrap(), ItemClass::Keep));
+        assert!(matches!(classify(&item, "").unwrap(), ItemClass::Keep));
     }
 
     #[test]
@@ -570,7 +623,7 @@ mod tests {
         let item: Item = parse_quote! {
             macro_rules! foo { () => {} }
         };
-        assert!(matches!(classify(&item).unwrap(), ItemClass::Keep));
+        assert!(matches!(classify(&item, "").unwrap(), ItemClass::Keep));
     }
 
     #[test]
@@ -578,12 +631,12 @@ mod tests {
         let item: Item = parse_quote! {
             impl Foo { fn bar(&self) {} }
         };
-        match classify(&item).unwrap() {
-            ItemClass::Move(info) => {
-                assert_eq!(info.group, "foo");
-                assert!(info.reexport.is_none());
+        match classify(&item, "").unwrap() {
+            ItemClass::ImplFacade(info) => {
+                assert_eq!(info.self_type, "Foo");
+                assert!(!info.is_trait_impl);
             }
-            ItemClass::Keep => panic!("expected Move")
+            _ => panic!("expected ImplFacade")
         }
     }
 
@@ -592,12 +645,12 @@ mod tests {
         let item: Item = parse_quote! {
             impl Debug for Foo { fn fmt(&self, f: &mut Formatter) -> FmtResult { Ok(()) } }
         };
-        match classify(&item).unwrap() {
-            ItemClass::Move(info) => {
-                assert_eq!(info.group, "foo");
-                assert!(info.reexport.is_none());
+        match classify(&item, "").unwrap() {
+            ItemClass::ImplFacade(info) => {
+                assert_eq!(info.self_type, "Foo");
+                assert!(info.is_trait_impl);
             }
-            ItemClass::Keep => panic!("expected Move")
+            _ => panic!("expected ImplFacade")
         }
     }
 

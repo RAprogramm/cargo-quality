@@ -331,7 +331,8 @@ mod tests {
                 stem:         stem.to_string(),
                 item_indices: Vec::new()
             }],
-            macros_to_export: Vec::new()
+            macros_to_export: Vec::new(),
+            impl_facades:     Vec::new()
         }
     }
 
