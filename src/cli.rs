@@ -10,8 +10,6 @@ use std::env::args;
 
 use clap::{Parser, Subcommand};
 
-use crate::constants;
-
 /// Quality analysis and fixes for Rust code.
 ///
 /// Main argument structure containing the subcommand to execute.
@@ -134,25 +132,28 @@ pub enum Command {
         /// Path to file or directory to analyze
         path: String,
 
-        /// Maximum lines per module file
-        #[arg(long, default_value = constants::DEFAULT_MAX_LINES_STR)]
-        max_lines: usize,
+        /// Maximum lines per module file; defaults to config
+        #[arg(long)]
+        max_lines: Option<usize>,
 
-        /// Maximum lines per impl block before splitting
-        #[arg(long, default_value = constants::DEFAULT_MAX_IMPL_LINES_STR)]
-        max_impl_lines: usize,
+        /// Maximum lines per impl block; defaults to config
+        #[arg(long)]
+        max_impl_lines: Option<usize>,
 
         /// Clustering strategy: one-per-file, type-centric, call-graph, hybrid
-        #[arg(long, default_value = constants::DEFAULT_STRATEGY)]
-        strategy: String,
+        #[arg(
+            long,
+            value_parser = ["one-per-file", "type-centric", "call-graph", "hybrid"]
+        )]
+        strategy: Option<String>,
 
-        /// Use snake_case for module names
-        #[arg(long, default_value = constants::DEFAULT_SNAKE_CASE_STR)]
-        snake_case: bool,
+        /// Use snake_case for module names; pass false to disable
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        snake_case: Option<bool>,
 
-        /// Run cargo check after split to verify
-        #[arg(long, default_value = constants::DEFAULT_VERIFY_STR)]
-        verify: bool,
+        /// Run cargo check after split; pass false to disable
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        verify: Option<bool>,
 
         /// Dry run - show what would be done without writing
         #[arg(short, long)]
@@ -162,10 +163,9 @@ pub enum Command {
         #[arg(short, long)]
         recursive: bool,
 
-        /// Use pure code lines (exclude tests, docs, imports, blanks) for
-        /// thresholds
-        #[arg(long, default_value = constants::DEFAULT_USE_PURE_LINES_STR)]
-        pure_lines: bool,
+        /// Use pure code lines for thresholds; pass false to disable
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        pure_lines: Option<bool>,
 
         /// Configuration file path
         #[arg(short, long)]
@@ -198,8 +198,16 @@ pub enum Command {
         #[arg(long, default_value_t = false)]
         include_blanks: bool,
 
+        /// Minimum total lines required for a file to be listed
+        #[arg(long, default_value_t = 0)]
+        min_lines: usize,
+
+        /// Sort order: path, total, pure
+        #[arg(long, default_value = "path", value_parser = ["path", "total", "pure"])]
+        sort: String,
+
         /// Output format: text, json
-        #[arg(long, default_value = "text")]
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String
     }
 }
@@ -489,6 +497,120 @@ mod tests {
                 assert!(!color);
             }
             _ => panic!("Expected Check command")
+        }
+    }
+
+    #[test]
+    fn test_cli_parsing_lines_defaults() {
+        let args = QualityArgs::parse_from(["cargo-qual", "lines"]);
+        match args.command {
+            Command::Lines {
+                path,
+                min_lines,
+                sort,
+                format,
+                ..
+            } => {
+                assert_eq!(path, ".");
+                assert_eq!(min_lines, 0);
+                assert_eq!(sort, "path");
+                assert_eq!(format, "text");
+            }
+            _ => panic!("Expected Lines command")
+        }
+    }
+
+    #[test]
+    fn test_cli_parsing_split_overrides_are_optional() {
+        let args = QualityArgs::parse_from([
+            "cargo-qual",
+            "split",
+            "src",
+            "--max-lines",
+            "5",
+            "--strategy",
+            "one-per-file",
+            "--verify=false",
+            "--pure-lines=true"
+        ]);
+        match args.command {
+            Command::Split {
+                path,
+                max_lines,
+                strategy,
+                verify,
+                pure_lines,
+                ..
+            } => {
+                assert_eq!(path, "src");
+                assert_eq!(max_lines, Some(5));
+                assert_eq!(strategy, Some("one-per-file".to_string()));
+                assert_eq!(verify, Some(false));
+                assert_eq!(pure_lines, Some(true));
+            }
+            _ => panic!("Expected Split command")
+        }
+    }
+
+    #[test]
+    fn test_cli_parsing_split_defaults_delegate_to_config() {
+        let args = QualityArgs::parse_from(["cargo-qual", "split", "src"]);
+        match args.command {
+            Command::Split {
+                max_lines,
+                max_impl_lines,
+                strategy,
+                snake_case,
+                verify,
+                pure_lines,
+                ..
+            } => {
+                assert!(max_lines.is_none());
+                assert!(max_impl_lines.is_none());
+                assert!(strategy.is_none());
+                assert!(snake_case.is_none());
+                assert!(verify.is_none());
+                assert!(pure_lines.is_none());
+            }
+            _ => panic!("Expected Split command")
+        }
+    }
+
+    #[test]
+    fn test_cli_rejects_unknown_enums() {
+        assert!(
+            QualityArgs::try_parse_from(["cargo-qual", "split", "src", "--strategy", "bogus"])
+                .is_err()
+        );
+        assert!(
+            QualityArgs::try_parse_from(["cargo-qual", "lines", "src", "--format", "yaml"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_cli_parsing_lines_with_filter_and_sort() {
+        let args = QualityArgs::parse_from([
+            "cargo-qual",
+            "lines",
+            "src",
+            "--min-lines",
+            "500",
+            "--sort",
+            "total"
+        ]);
+        match args.command {
+            Command::Lines {
+                path,
+                min_lines,
+                sort,
+                ..
+            } => {
+                assert_eq!(path, "src");
+                assert_eq!(min_lines, 500);
+                assert_eq!(sort, "total");
+            }
+            _ => panic!("Expected Lines command")
         }
     }
 }

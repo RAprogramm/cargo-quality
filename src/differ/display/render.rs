@@ -300,6 +300,70 @@ mod tests {
         differ::types::{ChangePreview, DiffEntry, FileDiff}
     };
 
+    /// Builds a diff entry without an import suggestion.
+    ///
+    /// # Arguments
+    ///
+    /// * `analyzer` - Name of the analyzer that produced the change
+    /// * `line` - Source line number of the change
+    ///
+    /// # Returns
+    ///
+    /// Diff entry ready to be attached to a file diff
+    fn make_entry(analyzer: &str, line: usize) -> DiffEntry {
+        DiffEntry {
+            line,
+            analyzer: analyzer.to_string(),
+            preview: ChangePreview {
+                original:    "old code".to_string(),
+                modified:    "new code".to_string(),
+                description: "description".to_string()
+            },
+            suggestion: Suggestion {
+                edit:   TextEdit::default(),
+                import: None
+            }
+        }
+    }
+
+    /// Builds a diff entry that carries an import suggestion.
+    ///
+    /// # Arguments
+    ///
+    /// * `analyzer` - Name of the analyzer that produced the change
+    /// * `line` - Source line number of the change
+    /// * `statement` - Import statement inserted by the suggestion
+    ///
+    /// # Returns
+    ///
+    /// Diff entry ready to be attached to a file diff
+    fn make_entry_with_import(analyzer: &str, line: usize, statement: &str) -> DiffEntry {
+        let mut entry = make_entry(analyzer, line);
+        entry.suggestion.import = Some(ImportEdit {
+            offset:    0,
+            statement: statement.to_string()
+        });
+        entry
+    }
+
+    /// Returns every rendered line that contains the given needle.
+    ///
+    /// # Arguments
+    ///
+    /// * `rendered` - Rendered file to inspect
+    /// * `needle` - Substring to look for
+    ///
+    /// # Returns
+    ///
+    /// Borrowed lines matching the needle
+    fn lines_containing<'a>(rendered: &'a RenderedFile, needle: &str) -> Vec<&'a String> {
+        rendered
+            .lines
+            .iter()
+            .filter(|line| line.contains(needle))
+            .collect()
+    }
+
     #[test]
     fn test_render_file_block_empty() {
         let file = FileDiff::new("test.rs".to_string());
@@ -390,5 +454,225 @@ mod tests {
         let file = FileDiff::new("test.rs".to_string());
         let rendered = render_file_block(&file, false);
         assert!(rendered.lines.capacity() >= ESTIMATED_LINES_PER_FILE);
+    }
+
+    #[test]
+    fn test_render_file_block_with_color_emits_ansi_codes() {
+        let mut file = FileDiff::new("color.rs".to_string());
+        file.add_entry(make_entry_with_import(
+            "path_import",
+            10,
+            "use std::fs::read;"
+        ));
+        let rendered = render_file_block(&file, true);
+        let header = lines_containing(&rendered, "File: color.rs");
+        assert_eq!(header.len(), 1, "expected exactly one header line");
+        assert!(
+            header[0].contains("\u{1b}[36m"),
+            "header is not cyan: {}",
+            header[0]
+        );
+        assert!(
+            header[0].contains("\u{1b}[1m"),
+            "header is not bold: {}",
+            header[0]
+        );
+        let imports = lines_containing(&rendered, "+    use std::fs::read;");
+        assert_eq!(imports.len(), 1, "expected exactly one import line");
+        assert!(
+            imports[0].contains("\u{1b}[32m"),
+            "import is not green: {}",
+            imports[0]
+        );
+        let analyzer = lines_containing(&rendered, "path_import (1 issues)");
+        assert_eq!(analyzer.len(), 1, "expected exactly one analyzer line");
+        assert!(
+            analyzer[0].contains("\u{1b}[32m"),
+            "analyzer is not green: {}",
+            analyzer[0]
+        );
+        let line_header = lines_containing(&rendered, "Line 10");
+        assert_eq!(line_header.len(), 1, "expected exactly one line header");
+        assert!(
+            line_header[0].contains("\u{1b}[36m"),
+            "line header is not cyan: {}",
+            line_header[0]
+        );
+        let removed = lines_containing(&rendered, "-    old code");
+        assert_eq!(removed.len(), 1, "expected exactly one removed line");
+        assert!(
+            removed[0].contains("\u{1b}[31m"),
+            "removed line is not red: {}",
+            removed[0]
+        );
+        let added = lines_containing(&rendered, "+    new code");
+        assert_eq!(added.len(), 1, "expected exactly one added line");
+        assert!(
+            added[0].contains("\u{1b}[32m"),
+            "added line is not green: {}",
+            added[0]
+        );
+        let separators = lines_containing(&rendered, "\u{2500}");
+        assert_eq!(separators.len(), 1, "expected exactly one header separator");
+        assert!(
+            separators[0].contains("\u{1b}[2m"),
+            "separator is not dimmed: {}",
+            separators[0]
+        );
+        let footer = lines_containing(&rendered, "\u{2550}");
+        assert_eq!(footer.len(), 1, "expected exactly one footer separator");
+        assert!(
+            footer[0].contains("\u{1b}[2m"),
+            "footer is not dimmed: {}",
+            footer[0]
+        );
+    }
+
+    #[test]
+    fn test_render_file_block_skips_empty_lines_analyzer_section() {
+        let mut file = FileDiff::new("empty.rs".to_string());
+        file.add_entry(make_entry("empty_lines", 42));
+        let rendered = render_file_block(&file, false);
+        assert!(
+            !rendered
+                .lines
+                .iter()
+                .any(|line| line.contains("empty_lines (")),
+            "empty_lines analyzer must not produce an analyzer section"
+        );
+        assert!(
+            rendered
+                .lines
+                .iter()
+                .any(|line| line.contains("Note: 1 empty line will be removed")),
+            "missing empty lines note in {:?}",
+            rendered.lines
+        );
+    }
+
+    #[test]
+    fn test_render_empty_lines_note_reports_single_line() {
+        let mut file = FileDiff::new("single.rs".to_string());
+        file.add_entry(make_entry("empty_lines", 42));
+        let rendered = render_file_block(&file, false);
+        let notes = lines_containing(&rendered, "empty line");
+        assert_eq!(notes.len(), 1, "expected exactly one note line");
+        assert_eq!(
+            notes[0], "Note: 1 empty line will be removed from lines: 42",
+            "unexpected note content"
+        );
+    }
+
+    #[test]
+    fn test_render_empty_lines_note_wraps_long_list() {
+        let mut file = FileDiff::new("wrap.rs".to_string());
+        file.add_entry(make_entry("empty_lines", 10));
+        file.add_entry(make_entry("empty_lines", 20));
+        file.add_entry(make_entry("empty_lines", 30));
+        let rendered = render_file_block(&file, false);
+        let notes = lines_containing(&rendered, "empty lines");
+        assert_eq!(notes.len(), 1, "expected exactly one note header");
+        assert_eq!(
+            notes[0], "Note: 3 empty lines will be removed from lines: 10",
+            "unexpected note header"
+        );
+        assert!(
+            rendered.lines.iter().any(|line| line == " 20, 30"),
+            "expected wrapped continuation line in {:?}",
+            rendered.lines
+        );
+    }
+
+    #[test]
+    fn test_render_empty_lines_note_with_color() {
+        let mut file = FileDiff::new("color_note.rs".to_string());
+        file.add_entry(make_entry("empty_lines", 42));
+        let rendered = render_file_block(&file, true);
+        let notes = lines_containing(&rendered, "empty line");
+        assert_eq!(notes.len(), 1, "expected exactly one note line");
+        assert!(
+            notes[0].contains("\u{1b}[2m"),
+            "note is not dimmed: {}",
+            notes[0]
+        );
+        assert!(
+            notes[0].contains("\u{1b}[3m"),
+            "note is not italic: {}",
+            notes[0]
+        );
+    }
+
+    #[test]
+    fn test_render_empty_lines_note_wraps_long_list_with_color() {
+        let mut file = FileDiff::new("color_wrap.rs".to_string());
+        file.add_entry(make_entry("empty_lines", 10));
+        file.add_entry(make_entry("empty_lines", 20));
+        let rendered = render_file_block(&file, true);
+        let headers = lines_containing(&rendered, "empty lines");
+        assert_eq!(headers.len(), 1, "expected exactly one note header");
+        assert!(
+            headers[0].contains("\u{1b}[2m"),
+            "wrapped note is not dimmed: {}",
+            headers[0]
+        );
+        let continuation = lines_containing(&rendered, " 20");
+        assert_eq!(
+            continuation.len(),
+            1,
+            "expected exactly one continuation line"
+        );
+        assert!(
+            continuation[0].contains("\u{1b}[2m"),
+            "continuation is not dimmed: {}",
+            continuation[0]
+        );
+    }
+
+    #[test]
+    fn test_render_file_block_groups_consecutive_entries_of_same_analyzer() {
+        let mut file = FileDiff::new("same.rs".to_string());
+        file.add_entry(make_entry("inline_comments", 5));
+        file.add_entry(make_entry("inline_comments", 9));
+        let rendered = render_file_block(&file, false);
+        let headers = lines_containing(&rendered, "inline_comments (2 issues)");
+        assert_eq!(headers.len(), 1, "expected exactly one analyzer header");
+        assert!(
+            rendered.lines.iter().any(|line| line == "Line 5"),
+            "missing first issue in {:?}",
+            rendered.lines
+        );
+        assert!(
+            rendered.lines.iter().any(|line| line == "Line 9"),
+            "missing second issue in {:?}",
+            rendered.lines
+        );
+    }
+
+    #[test]
+    fn test_render_file_block_without_empty_lines_has_no_note() {
+        let mut file = FileDiff::new("plain.rs".to_string());
+        file.add_entry(make_entry("inline_comments", 7));
+        let rendered = render_file_block(&file, false);
+        assert!(
+            !rendered.lines.iter().any(|line| line.starts_with("Note:")),
+            "unexpected empty lines note in {:?}",
+            rendered.lines
+        );
+        assert!(
+            rendered
+                .lines
+                .iter()
+                .any(|line| line == "inline_comments (1 issues)"),
+            "missing analyzer section in {:?}",
+            rendered.lines
+        );
+    }
+
+    #[test]
+    fn test_render_file_block_empty_path_keeps_minimum_width() {
+        let file = FileDiff::new(String::new());
+        let rendered = render_file_block(&file, false);
+        assert_eq!(rendered.width, RenderedFile::MIN_WIDTH, "unexpected width");
+        assert_eq!(rendered.lines[0], "File: ", "unexpected header");
     }
 }

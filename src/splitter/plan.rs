@@ -156,7 +156,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             name_to_group.insert(item.name.clone(), group.name.clone());
         }
     }
-    let mut test_items: Vec<(usize, String, String)> = Vec::new(); // (order, test_name, group_name)
+    let mut test_items: Vec<(usize, String, String)> = Vec::new();
     for (order, item) in file.items.iter().enumerate() {
         if is_test_module(item) {
             let tests = extract_tests_from_module(item);
@@ -384,12 +384,22 @@ use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::{
+        fs::{create_dir_all, write},
+        io::Write,
+        path::PathBuf
+    };
 
-    use tempfile::NamedTempFile;
+    use tempfile::{NamedTempFile, TempDir};
 
     use super::*;
-    use crate::splitter::config::SplitConfig;
+    use crate::splitter::{config::SplitConfig, graph::ItemType};
+
+    /// Build a plan for `src` stored at `path` with the default configuration.
+    fn plan_for(path: &Path, src: &str) -> SplitPlan {
+        let config = SplitConfig::default();
+        build_plan(path, src, &config).unwrap()
+    }
 
     #[test]
     fn test_build_plan_simple() {
@@ -420,6 +430,7 @@ impl Foo {
         assert_eq!(layout_of(Path::new("src/lib.rs")), Layout::DirOwner);
         assert_eq!(layout_of(Path::new("src/main.rs")), Layout::DirOwner);
         assert_eq!(layout_of(Path::new("src/foo.rs")), Layout::Adjacent);
+        assert_eq!(layout_of(Path::new("/")), Layout::Adjacent);
     }
 
     #[test]
@@ -428,5 +439,205 @@ impl Foo {
         let end = src.find(";").unwrap() + 1;
         let extended = extend_trailing_comment(src, end);
         assert!(extended > end);
+    }
+
+    #[test]
+    fn test_build_plan_rejects_invalid_source() {
+        let config = SplitConfig::default();
+        let error = build_plan(Path::new("broken.rs"), "pub struct Foo {", &config).unwrap_err();
+        assert!(error.to_string().contains("Parse error"));
+    }
+
+    #[test]
+    fn test_build_plan_rejects_path_without_stem() {
+        let config = SplitConfig::default();
+        let error = build_plan(Path::new("/"), "pub struct Foo;", &config).unwrap_err();
+        assert!(error.to_string().contains("no stem"));
+    }
+
+    #[test]
+    fn test_build_plan_empty_source_creates_no_files() {
+        let plan = plan_for(Path::new("empty.rs"), "");
+        assert!(plan.moved.is_empty());
+        assert!(plan.files.is_empty());
+        assert!(plan.parent_contents.contains("generated submodules"));
+    }
+
+    #[test]
+    fn test_build_plan_uses_sibling_directory_for_adjacent_layout() {
+        let plan = plan_for(Path::new("src/sample.rs"), "pub struct Foo { bar: i32 }\n");
+        assert_eq!(plan.layout, Layout::Adjacent);
+        assert_eq!(plan.out_dir, PathBuf::from("src/sample"));
+        let rootless = plan_for(Path::new("sample.rs"), "pub struct Foo { bar: i32 }\n");
+        assert_eq!(rootless.out_dir, PathBuf::from("sample"));
+    }
+
+    #[test]
+    fn test_build_plan_uses_parent_directory_for_dir_owner_layout() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("mod.rs");
+        let src = "pub struct Foo { bar: i32 }\n";
+        write(&path, src).unwrap();
+        let plan = plan_for(&path, src);
+        assert_eq!(plan.layout, Layout::DirOwner);
+        assert_eq!(plan.out_dir, dir.path());
+        let empty_dir = TempDir::new().unwrap();
+        let empty_path = empty_dir.path().join("mod.rs");
+        write(&empty_path, "").unwrap();
+        let empty_plan = plan_for(&empty_path, "");
+        assert!(empty_plan.moved.is_empty());
+        assert!(empty_plan.files.is_empty());
+    }
+
+    #[test]
+    fn test_build_plan_keeps_use_items_in_parent() {
+        let src = "use std::io;\npub struct Foo { bar: i32 }\n";
+        let plan = plan_for(Path::new("src/sample.rs"), src);
+        assert_eq!(plan.moved.len(), 1);
+        assert!(plan.moved[0].text.contains("struct Foo"));
+        assert!(plan.parent_contents.contains("use std::io;"));
+    }
+
+    #[test]
+    fn test_build_plan_moves_test_functions_out_of_test_module() {
+        let src = r#"
+pub struct foo {
+    bar: i32,
+}
+
+#[cfg(test)]
+mod checks {
+    #[test]
+    fn test_foo() {
+        assert_eq!(foo { bar: 1 }.bar, 1);
+    }
+
+    #[test]
+    fn test_unknown_item() {
+        assert!(true);
+    }
+}
+"#;
+        let plan = plan_for(Path::new("src/sample.rs"), src);
+        let foo_test = plan
+            .moved
+            .iter()
+            .find(|item| item.text.contains("fn test_foo"))
+            .unwrap();
+        assert_eq!(foo_test.group, "foo");
+        let unknown = plan
+            .moved
+            .iter()
+            .find(|item| item.text.contains("fn test_unknown_item"))
+            .unwrap();
+        assert_eq!(unknown.group, "tests");
+        assert!(
+            !plan
+                .moved
+                .iter()
+                .any(|item| item.text.contains("mod checks"))
+        );
+    }
+
+    #[test]
+    fn test_item_info_reports_type_for_every_item_kind() {
+        let src = r#"
+struct S;
+enum E { A }
+union U { f: i32 }
+trait T { fn m(&self); }
+type Alias = i32;
+const C: i32 = 1;
+static ST: i32 = 2;
+fn f() {}
+impl S { fn m(&self) {} }
+impl T for S {}
+mod m;
+"#;
+        let file = syn::parse_file(src).unwrap();
+        let infos: Vec<(String, ItemType)> = file.items.iter().map(item_info).collect();
+        assert_eq!(infos[0], ("S".to_string(), ItemType::Struct));
+        assert_eq!(infos[1], ("E".to_string(), ItemType::Enum));
+        assert_eq!(infos[2], ("U".to_string(), ItemType::Union));
+        assert_eq!(infos[3], ("T".to_string(), ItemType::Trait));
+        assert_eq!(infos[4], ("Alias".to_string(), ItemType::TypeAlias));
+        assert_eq!(infos[5], ("C".to_string(), ItemType::Const));
+        assert_eq!(infos[6], ("ST".to_string(), ItemType::Static));
+        assert_eq!(infos[7], ("f".to_string(), ItemType::Function));
+        assert_eq!(infos[8], ("impl_S".to_string(), ItemType::ImplInherent));
+        assert_eq!(infos[9], ("impl_T_for_S".to_string(), ItemType::ImplTrait));
+        assert_eq!(infos[10], ("unknown".to_string(), ItemType::Function));
+    }
+
+    #[test]
+    fn test_reserved_names_collects_modules_and_use_aliases() {
+        let src = r#"
+mod inner;
+use a::b;
+use c;
+use d as e;
+use f::{g, h};
+use i::*;
+"#;
+        let file = syn::parse_file(src).unwrap();
+        let reserved = reserved_names(
+            Path::new("src/mod.rs"),
+            Path::new("src"),
+            Layout::DirOwner,
+            &file
+        );
+        assert!(reserved.contains("inner"));
+        assert!(reserved.contains("b"));
+        assert!(reserved.contains("c"));
+        assert!(reserved.contains("e"));
+        assert!(reserved.contains("g"));
+        assert!(reserved.contains("h"));
+        assert!(!reserved.contains("i"));
+        assert!(reserved.contains("mod"));
+    }
+
+    #[test]
+    fn test_reserved_names_ignores_non_rust_files() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path().join("existing.rs"), "").unwrap();
+        write(dir.path().join("notes.txt"), "").unwrap();
+        let file = syn::parse_file("").unwrap();
+        let reserved = reserved_names(
+            Path::new("src/sample.rs"),
+            dir.path(),
+            Layout::Adjacent,
+            &file
+        );
+        assert!(reserved.contains("existing"));
+        assert!(!reserved.contains("notes"));
+        let root = reserved_names(Path::new("/"), dir.path(), Layout::DirOwner, &file);
+        assert!(root.contains("existing"));
+        assert!(!root.contains("mod"));
+    }
+
+    #[test]
+    fn test_build_plan_avoids_existing_child_file_names() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("sample.rs");
+        let src = "pub struct Foo { bar: i32 }\n";
+        write(&path, src).unwrap();
+        let out_dir = dir.path().join("sample");
+        create_dir_all(&out_dir).unwrap();
+        write(out_dir.join("foo.rs"), "").unwrap();
+        let plan = plan_for(&path, src);
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].stem, "foo_2");
+    }
+
+    #[test]
+    fn test_extend_trailing_comment_handles_all_terminators() {
+        let src = "struct Foo; // trailing\nstruct Bar;";
+        let end = src.find(';').unwrap() + 1;
+        let extended = extend_trailing_comment(src, end);
+        assert_eq!(&src[end..extended], " // trailing\n");
+        let dense = "struct Foo;struct Bar;";
+        let dense_end = dense.find(';').unwrap() + 1;
+        assert_eq!(extend_trailing_comment(dense, dense_end), dense_end);
+        assert_eq!(extend_trailing_comment("", 0), 0);
     }
 }

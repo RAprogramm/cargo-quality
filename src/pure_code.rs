@@ -94,7 +94,25 @@ impl Default for PureCodeConfig {
 /// - Count excluded lines
 pub fn analyze_pure_code(path: &Path, config: &PureCodeConfig) -> Result<PureCodeStats, AppError> {
     let content = read_to_string(path).map_err(crate::error::IoError::from)?;
-    let file = syn::parse_file(&content).map_err(crate::error::ParseError::from)?;
+    analyze_content(&content, config)
+}
+
+/// Analyze Rust source text without file I/O.
+///
+/// # Arguments
+///
+/// * `content` - Rust source code to analyze.
+/// * `config` - Categories of lines to exclude.
+///
+/// # Returns
+///
+/// Pure code statistics for the supplied source.
+///
+/// # Errors
+///
+/// Returns an error when the source is not valid Rust.
+fn analyze_content(content: &str, config: &PureCodeConfig) -> Result<PureCodeStats, AppError> {
+    let file = syn::parse_file(content).map_err(crate::error::ParseError::from)?;
     let lines: Vec<&str> = content.lines().collect();
     let mut stats = PureCodeStats {
         total_lines: lines.len(),
@@ -291,23 +309,35 @@ fn is_in_ranges(line: usize, ranges: &[std::ops::Range<usize>]) -> bool {
     ranges.iter().any(|r| r.contains(&line))
 }
 
-/// Convenience function: count pure code lines from string content
+/// Count pure code lines from string content without file I/O.
 ///
-/// # Notes
+/// # Arguments
 ///
-/// - Same logic as analyze_pure_code but without file I/O ... (simplified for
-///   now)
+/// * `content` - Rust source code to analyze.
+/// * `config` - Categories of lines to exclude.
+///
+/// # Returns
+///
+/// Pure code statistics matching [`analyze_pure_code`].
+///
+/// # Errors
+///
+/// Returns an error when the source is not valid Rust.
+///
+/// # Example
+///
+/// ```no_run
+/// use cargo_quality::pure_code::{PureCodeConfig, count_pure_code_lines};
+///
+/// let stats = count_pure_code_lines("pub fn value() -> i32 { 42 }", &PureCodeConfig::default())?;
+/// assert!(stats.pure_code_lines > 0);
+/// # Ok::<(), masterror::AppError>(())
+/// ```
 pub fn count_pure_code_lines(
     content: &str,
-    _config: &PureCodeConfig
+    config: &PureCodeConfig
 ) -> Result<PureCodeStats, AppError> {
-    let _file = syn::parse_file(content).map_err(crate::error::ParseError::from)?;
-    let lines: Vec<&str> = content.lines().collect();
-    let stats = PureCodeStats {
-        total_lines: lines.len(),
-        ..Default::default()
-    };
-    Ok(stats)
+    analyze_content(content, config)
 }
 
 #[cfg(test)]
@@ -323,7 +353,22 @@ mod tests {
     /// - 14 lines total (no leading/trailing empty lines)
     #[test]
     fn test_pure_code_simple() {
-        let code = "use std::collections::HashMap;\n\n/// Documentation for foo\npub fn foo() -> i32 {\n    42\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_foo() {\n        assert_eq!(foo(), 42);\n    }\n}\n";
+        let code = concat!(
+            "use std::collections::HashMap;\n",
+            "\n",
+            "/// Documentation for foo\n",
+            "pub fn foo() -> i32 {\n",
+            "    42\n",
+            "}\n",
+            "\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    #[test]\n",
+            "    fn test_foo() {\n",
+            "        assert_eq!(foo(), 42);\n",
+            "    }\n",
+            "}\n"
+        );
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(code.as_bytes()).unwrap();
         file.flush().unwrap();

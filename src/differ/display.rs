@@ -423,11 +423,363 @@ fn write_selected_total(out: &mut impl Write, selected: &DiffResult) -> io::Resu
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        env,
+        fs::File,
+        process::{Command, Output, Stdio}
+    };
+
     use super::*;
     use crate::{
-        analyzer::{Suggestion, TextEdit},
+        analyzer::{ImportEdit, Suggestion, TextEdit},
         differ::types::{ChangePreview, DiffEntry}
     };
+
+    /// Environment variable marking a process as an interactive child.
+    const INTERACTIVE_CHILD_ENV: &str = "CARGO_QUALITY_TEST_INTERACTIVE_CHILD";
+
+    /// Writer that fails every write, used to exercise error propagation paths.
+    struct FailingWriter;
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("write failed"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("flush failed"))
+        }
+    }
+
+    /// Writer that fails once the accumulated output contains a marker.
+    ///
+    /// The failure is raised by the write that introduces the marker, which
+    /// pins the error to the exact statement that produced the marker.
+    struct MarkerFailingWriter {
+        marker: Vec<u8>,
+        buffer: Vec<u8>
+    }
+
+    impl MarkerFailingWriter {
+        /// Creates a writer that fails once the marker appears in the output.
+        ///
+        /// # Arguments
+        ///
+        /// * `marker` - Byte sequence that triggers the failure
+        ///
+        /// # Returns
+        ///
+        /// Writer primed with the marker
+        fn new(marker: &str) -> Self {
+            Self {
+                marker: marker.as_bytes().to_vec(),
+                buffer: Vec::new()
+            }
+        }
+    }
+
+    impl Write for MarkerFailingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.buffer.extend_from_slice(buf);
+            let reached = !self.marker.is_empty()
+                && self
+                    .buffer
+                    .windows(self.marker.len())
+                    .any(|window| window == self.marker.as_slice());
+            if reached {
+                return Err(io::Error::other("marker reached"));
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Writer that fails on an exact payload once a marker was already written.
+    struct PayloadFailingWriter {
+        marker:  Vec<u8>,
+        payload: Vec<u8>,
+        buffer:  Vec<u8>
+    }
+
+    impl PayloadFailingWriter {
+        /// Creates a writer that fails on an exact payload after a marker.
+        ///
+        /// # Arguments
+        ///
+        /// * `marker` - Byte sequence that has to appear before the failure
+        /// * `payload` - Byte sequence that triggers the failure
+        ///
+        /// # Returns
+        ///
+        /// Writer primed with the marker and the payload
+        fn new(marker: &str, payload: &[u8]) -> Self {
+            Self {
+                marker:  marker.as_bytes().to_vec(),
+                payload: payload.to_vec(),
+                buffer:  Vec::new()
+            }
+        }
+    }
+
+    impl Write for PayloadFailingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let marker_seen = !self.marker.is_empty()
+                && self
+                    .buffer
+                    .windows(self.marker.len())
+                    .any(|window| window == self.marker.as_slice());
+            if buf == self.payload.as_slice() && marker_seen {
+                return Err(io::Error::other("payload reached"));
+            }
+            self.buffer.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Builds a diff entry without an import suggestion.
+    ///
+    /// # Arguments
+    ///
+    /// * `analyzer` - Name of the analyzer that produced the change
+    /// * `line` - Source line number of the change
+    ///
+    /// # Returns
+    ///
+    /// Diff entry ready to be attached to a file diff
+    fn make_entry(analyzer: &str, line: usize) -> DiffEntry {
+        DiffEntry {
+            line,
+            analyzer: analyzer.to_string(),
+            preview: ChangePreview {
+                original:    "old code".to_string(),
+                modified:    "new code".to_string(),
+                description: "description".to_string()
+            },
+            suggestion: Suggestion {
+                edit:   TextEdit::default(),
+                import: None
+            }
+        }
+    }
+
+    /// Builds a diff entry that carries an import suggestion.
+    ///
+    /// # Arguments
+    ///
+    /// * `analyzer` - Name of the analyzer that produced the change
+    /// * `line` - Source line number of the change
+    /// * `statement` - Import statement inserted by the suggestion
+    ///
+    /// # Returns
+    ///
+    /// Diff entry ready to be attached to a file diff
+    fn make_entry_with_import(analyzer: &str, line: usize, statement: &str) -> DiffEntry {
+        let mut entry = make_entry(analyzer, line);
+        entry.suggestion.import = Some(ImportEdit {
+            offset:    0,
+            statement: statement.to_string()
+        });
+        entry
+    }
+
+    /// Builds a diff result holding a single file with the given entries.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - Path of the file the entries belong to
+    /// * `entries` - Entries attached to the file
+    ///
+    /// # Returns
+    ///
+    /// Diff result ready to be rendered
+    fn make_result(path: &str, entries: Vec<DiffEntry>) -> DiffResult {
+        let mut result = DiffResult::new();
+        let mut file = FileDiff::new(path.to_string());
+        for entry in entries {
+            file.add_entry(entry);
+        }
+        result.add_file(file);
+        result
+    }
+
+    /// Returns the libtest path of a test that lives in this module.
+    ///
+    /// # Arguments
+    ///
+    /// * `test_name` - Name of the test function
+    ///
+    /// # Returns
+    ///
+    /// Test path accepted by the libtest `--exact` filter
+    fn harness_test_path(test_name: &str) -> String {
+        let module = module_path!();
+        let prefix = format!("{}::", env!("CARGO_CRATE_NAME"));
+        let trimmed = module.strip_prefix(prefix.as_str()).unwrap_or(module);
+        format!("{}::{}", trimmed, test_name)
+    }
+
+    /// Reports whether the current process is the spawned interactive child.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the process was spawned by an interactive test
+    fn is_interactive_child() -> bool {
+        env::var(INTERACTIVE_CHILD_ENV).is_ok()
+    }
+
+    /// Spawns the current test binary to run the interactive flow with a
+    /// script.
+    ///
+    /// The child receives the scripted answers on its standard input, so the
+    /// interactive flow runs against a deterministic input instead of the
+    /// terminal attached to the test runner.
+    ///
+    /// # Arguments
+    ///
+    /// * `test_name` - Name of the test that spawns the child
+    /// * `script` - Bytes written to the child's standard input
+    ///
+    /// # Returns
+    ///
+    /// Captured output of the child process
+    fn spawn_interactive_child(test_name: &str, script: &[u8]) -> Output {
+        let exe = env::current_exe().expect("the test binary path is available");
+        let mut child = Command::new(exe)
+            .arg("--exact")
+            .arg(harness_test_path(test_name))
+            .arg("--nocapture")
+            .arg("--test-threads=1")
+            .env(INTERACTIVE_CHILD_ENV, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the test binary is spawned");
+        {
+            let mut stdin = child.stdin.take().expect("the child stdin is piped");
+            stdin
+                .write_all(script)
+                .expect("the input script is written");
+        }
+        child
+            .wait_with_output()
+            .expect("the child output is collected")
+    }
+
+    /// Spawns the current test binary with a custom standard input.
+    ///
+    /// # Arguments
+    ///
+    /// * `test_name` - Name of the test that spawns the child
+    /// * `stdin` - File used as the standard input of the child
+    ///
+    /// # Returns
+    ///
+    /// Captured output of the child process
+    fn spawn_interactive_child_with_stdin(test_name: &str, stdin: File) -> Output {
+        let exe = env::current_exe().expect("the test binary path is available");
+        let child = Command::new(exe)
+            .arg("--exact")
+            .arg(harness_test_path(test_name))
+            .arg("--nocapture")
+            .arg("--test-threads=1")
+            .env(INTERACTIVE_CHILD_ENV, "1")
+            .stdin(Stdio::from(stdin))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the test binary is spawned");
+        child
+            .wait_with_output()
+            .expect("the child output is collected")
+    }
+
+    /// Runs the interactive flow and validates the produced selection.
+    ///
+    /// # Arguments
+    ///
+    /// * `result` - Diff result offered to the interactive flow
+    /// * `color` - Whether colored output is requested
+    /// * `expected_changes` - Number of changes expected in the selection
+    /// * `expected_files` - Number of files expected in the selection
+    fn assert_interactive_selection(
+        result: &DiffResult,
+        color: bool,
+        expected_changes: usize,
+        expected_files: usize
+    ) {
+        let selected = show_interactive(result, color).expect("the interactive diff succeeds");
+        assert_eq!(
+            selected.total_changes(),
+            expected_changes,
+            "unexpected number of selected changes"
+        );
+        assert_eq!(
+            selected.total_files(),
+            expected_files,
+            "unexpected number of selected files"
+        );
+    }
+
+    /// Runs the scenario that accepts, skips and bulk-applies changes.
+    ///
+    /// # Arguments
+    ///
+    /// * `color` - Whether colored output is requested
+    fn run_apply_scenario(color: bool) {
+        let result = make_result(
+            "apply.rs",
+            vec![
+                make_entry_with_import("path_import", 1, "use std::fs::read;"),
+                make_entry("inline_comments", 2),
+                make_entry("format_args", 3),
+                make_entry("empty_lines", 4),
+                make_entry("path_import", 5),
+            ]
+        );
+        assert_interactive_selection(&result, color, 3, 1);
+    }
+
+    /// Runs the scenario that uses the long command aliases.
+    ///
+    /// # Arguments
+    ///
+    /// * `color` - Whether colored output is requested
+    fn run_alias_scenario(color: bool) {
+        let result = make_result(
+            "alias.rs",
+            vec![
+                make_entry_with_import("path_import", 1, "use std::fs::read;"),
+                make_entry("inline_comments", 2),
+                make_entry("format_args", 3),
+            ]
+        );
+        assert_interactive_selection(&result, color, 2, 1);
+    }
+
+    /// Runs the scenario that quits before any change is accepted.
+    ///
+    /// # Arguments
+    ///
+    /// * `color` - Whether colored output is requested
+    fn run_quit_scenario(color: bool) {
+        let result = make_result(
+            "quit.rs",
+            vec![
+                make_entry("inline_comments", 1),
+                make_entry("format_args", 2),
+                make_entry("path_import", 3),
+            ]
+        );
+        assert_interactive_selection(&result, color, 0, 0);
+    }
 
     #[test]
     fn test_show_summary_empty() {
@@ -481,5 +833,551 @@ mod tests {
         });
         result.add_file(file);
         show_full(&result, false);
+    }
+
+    #[test]
+    fn test_show_summary_with_color() {
+        let result = make_result("color.rs", vec![make_entry("test", 1)]);
+        show_summary(&result, true);
+    }
+
+    #[test]
+    fn test_show_full_with_color() {
+        let result = make_result("color.rs", vec![make_entry("test", 1)]);
+        show_full(&result, true);
+    }
+
+    #[test]
+    fn test_write_summary_without_files() {
+        let mut out = Vec::new();
+        let result = DiffResult::new();
+        write_summary(&mut out, &result, false).expect("the output is written");
+        assert_eq!(
+            String::from_utf8(out).expect("the output is valid utf8"),
+            "\nDIFF SUMMARY\n\nTotal: 0 changes in 0 files\n"
+        );
+    }
+
+    #[test]
+    fn test_write_summary_uses_singular_noun_for_single_issue() {
+        let mut out = Vec::new();
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        write_summary(&mut out, &result, false).expect("the output is written");
+        assert_eq!(
+            String::from_utf8(out).expect("the output is valid utf8"),
+            "\nDIFF SUMMARY\n\nsrc/main.rs:\n  alpha: 1 issue\n\nTotal: 1 changes in 1 files\n"
+        );
+    }
+
+    #[test]
+    fn test_write_summary_uses_plural_noun_for_multiple_issues() {
+        let mut out = Vec::new();
+        let result = make_result(
+            "src/main.rs",
+            vec![make_entry("alpha", 1), make_entry("alpha", 2)]
+        );
+        write_summary(&mut out, &result, false).expect("the output is written");
+        assert_eq!(
+            String::from_utf8(out).expect("the output is valid utf8"),
+            "\nDIFF SUMMARY\n\nsrc/main.rs:\n  alpha: 2 issues\n\nTotal: 2 changes in 1 files\n"
+        );
+    }
+
+    #[test]
+    fn test_write_summary_groups_entries_by_analyzer() {
+        let mut out = Vec::new();
+        let result = make_result(
+            "src/main.rs",
+            vec![
+                make_entry("alpha", 1),
+                make_entry("beta", 2),
+                make_entry("alpha", 3),
+            ]
+        );
+        write_summary(&mut out, &result, false).expect("the output is written");
+        let text = String::from_utf8(out).expect("the output is valid utf8");
+        assert!(
+            text.contains("src/main.rs:"),
+            "missing file header in {text}"
+        );
+        assert!(
+            text.contains("  alpha: 2 issues"),
+            "missing alpha group in {text}"
+        );
+        assert!(
+            text.contains("  beta: 1 issue"),
+            "missing beta group in {text}"
+        );
+        assert!(
+            text.contains("Total: 3 changes in 1 files"),
+            "missing totals in {text}"
+        );
+    }
+
+    #[test]
+    fn test_write_summary_with_color_emits_ansi_codes() {
+        let mut out = Vec::new();
+        let result = make_result(
+            "src/main.rs",
+            vec![make_entry("alpha", 1), make_entry("beta", 2)]
+        );
+        write_summary(&mut out, &result, true).expect("the output is written");
+        let text = String::from_utf8(out).expect("the output is valid utf8");
+        assert!(text.contains("DIFF SUMMARY"), "missing header in {text}");
+        assert!(
+            text.contains("\u{1b}[36m"),
+            "file path is not cyan in {text}"
+        );
+        assert!(
+            text.contains("\u{1b}[32m"),
+            "analyzer name is not green in {text}"
+        );
+        assert!(text.contains("\u{1b}[1m"), "header is not bold in {text}");
+        assert!(text.contains("alpha"), "missing alpha group in {text}");
+        assert!(text.contains("beta"), "missing beta group in {text}");
+        assert!(
+            text.contains(": 1 issue"),
+            "missing issue counter in {text}"
+        );
+    }
+
+    #[test]
+    fn test_write_summary_propagates_write_error() {
+        let mut out = FailingWriter;
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        let error = write_summary(&mut out, &result, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_failing_writer_reports_flush_error() {
+        let mut out = FailingWriter;
+        let error = out
+            .flush()
+            .expect_err("a failing writer must reject flushes");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_marker_writers_flush_successfully() {
+        let mut marker = MarkerFailingWriter::new("alpha");
+        marker.flush().expect("the marker writer flushes");
+        let mut payload = PayloadFailingWriter::new(": 1 issue\n", b"\n");
+        payload.flush().expect("the payload writer flushes");
+    }
+
+    #[test]
+    fn test_write_summary_propagates_color_header_error() {
+        let mut out = MarkerFailingWriter::new("DIFF SUMMARY");
+        let result = DiffResult::new();
+        let error = write_summary(&mut out, &result, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_summary_propagates_color_path_error() {
+        let mut out = MarkerFailingWriter::new("src/main.rs");
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        let error = write_summary(&mut out, &result, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_summary_propagates_plain_path_error() {
+        let mut out = MarkerFailingWriter::new("src/main.rs");
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        let error = write_summary(&mut out, &result, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_summary_propagates_color_analyzer_error() {
+        let mut out = MarkerFailingWriter::new("alpha");
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        let error = write_summary(&mut out, &result, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_summary_propagates_plain_analyzer_error() {
+        let mut out = MarkerFailingWriter::new("alpha");
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        let error = write_summary(&mut out, &result, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_summary_propagates_separator_error() {
+        let mut out = PayloadFailingWriter::new(": 1 issue\n", b"\n");
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        let error = write_summary(&mut out, &result, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_summary_propagates_color_separator_error() {
+        let mut out = PayloadFailingWriter::new(": 1 issue\n", b"\n");
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        let error = write_summary(&mut out, &result, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_totals_without_color() {
+        let mut out = Vec::new();
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        write_totals(&mut out, &result, false).expect("the output is written");
+        assert_eq!(
+            String::from_utf8(out).expect("the output is valid utf8"),
+            "Total: 1 changes in 1 files\n"
+        );
+    }
+
+    #[test]
+    fn test_write_totals_with_color_emits_ansi_codes() {
+        let mut out = Vec::new();
+        let result = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        write_totals(&mut out, &result, true).expect("the output is written");
+        let text = String::from_utf8(out).expect("the output is valid utf8");
+        assert!(
+            text.contains("Total: 1 changes in 1 files"),
+            "missing totals in {text}"
+        );
+        assert!(
+            text.contains("\u{1b}[33m"),
+            "totals are not yellow in {text}"
+        );
+        assert!(text.contains("\u{1b}[1m"), "totals are not bold in {text}");
+    }
+
+    #[test]
+    fn test_write_totals_propagates_write_error() {
+        let mut out = FailingWriter;
+        let result = DiffResult::new();
+        let error = write_totals(&mut out, &result, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_without_import() {
+        let mut out = Vec::new();
+        let entry = make_entry("alpha", 10);
+        write_entry(&mut out, 0, 2, &entry, false).expect("the output is written");
+        assert_eq!(
+            String::from_utf8(out).expect("the output is valid utf8"),
+            "[1/2] alpha\nLine 10:\n- old code\n+ new code\n\n"
+        );
+    }
+
+    #[test]
+    fn test_write_entry_with_import() {
+        let mut out = Vec::new();
+        let entry = make_entry_with_import("path_import", 7, "use std::fs::read;");
+        write_entry(&mut out, 1, 3, &entry, false).expect("the output is written");
+        assert_eq!(
+            String::from_utf8(out).expect("the output is valid utf8"),
+            "[2/3] path_import\nLine 7:\n- old code\n+ use std::fs::read;\n+ new code\n\n"
+        );
+    }
+
+    #[test]
+    fn test_write_entry_with_color_emits_ansi_codes() {
+        let mut out = Vec::new();
+        let entry = make_entry_with_import("path_import", 7, "use std::fs::read;");
+        write_entry(&mut out, 1, 3, &entry, true).expect("the output is written");
+        let text = String::from_utf8(out).expect("the output is valid utf8");
+        assert!(text.contains("[2/3]"), "missing index line in {text}");
+        assert!(text.contains("path_import"), "missing analyzer in {text}");
+        assert!(text.contains("Line 7:"), "missing line header in {text}");
+        assert!(
+            text.contains("- old code"),
+            "missing removed line in {text}"
+        );
+        assert!(
+            text.contains("+ use std::fs::read;"),
+            "missing import line in {text}"
+        );
+        assert!(text.contains("+ new code"), "missing added line in {text}");
+        assert!(text.contains("\u{1b}[33m"), "index is not yellow in {text}");
+        assert!(
+            text.contains("\u{1b}[32m"),
+            "analyzer is not green in {text}"
+        );
+        assert!(
+            text.contains("\u{1b}[2m"),
+            "line header is not dimmed in {text}"
+        );
+        assert!(
+            text.contains("\u{1b}[31m"),
+            "removed line is not red in {text}"
+        );
+    }
+
+    #[test]
+    fn test_write_entry_propagates_write_error() {
+        let mut out = FailingWriter;
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_color_index_error() {
+        let mut out = MarkerFailingWriter::new("alpha");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_color_line_header_error() {
+        let mut out = MarkerFailingWriter::new("Line 10");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_color_removed_error() {
+        let mut out = MarkerFailingWriter::new("old code");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_color_import_error() {
+        let mut out = MarkerFailingWriter::new("use std::fs::read;");
+        let entry = make_entry_with_import("path_import", 10, "use std::fs::read;");
+        let error = write_entry(&mut out, 0, 1, &entry, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_color_added_error() {
+        let mut out = MarkerFailingWriter::new("new code");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, true)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_plain_index_error() {
+        let mut out = MarkerFailingWriter::new("alpha");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_plain_line_header_error() {
+        let mut out = MarkerFailingWriter::new("Line 10");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_plain_removed_error() {
+        let mut out = MarkerFailingWriter::new("old code");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_plain_import_error() {
+        let mut out = MarkerFailingWriter::new("use std::fs::read;");
+        let entry = make_entry_with_import("path_import", 10, "use std::fs::read;");
+        let error = write_entry(&mut out, 0, 1, &entry, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_entry_propagates_plain_added_error() {
+        let mut out = MarkerFailingWriter::new("new code");
+        let entry = make_entry("alpha", 10);
+        let error = write_entry(&mut out, 0, 1, &entry, false)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_write_selected_total_reports_count() {
+        let mut out = Vec::new();
+        let selected = make_result("src/main.rs", vec![make_entry("alpha", 1)]);
+        write_selected_total(&mut out, &selected).expect("the output is written");
+        let text = String::from_utf8(out).expect("the output is valid utf8");
+        assert!(
+            text.contains("Selected 1 changes for application"),
+            "unexpected selected total in {text}"
+        );
+        assert!(text.contains("\u{1b}[33m"), "total is not yellow in {text}");
+    }
+
+    #[test]
+    fn test_write_selected_total_propagates_write_error() {
+        let mut out = FailingWriter;
+        let selected = DiffResult::new();
+        let error = write_selected_total(&mut out, &selected)
+            .expect_err("a failing writer must produce an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other, "unexpected error kind");
+    }
+
+    #[test]
+    fn test_show_interactive_without_files_selects_nothing() {
+        let result = DiffResult::new();
+        let selected = show_interactive(&result, false).expect("the interactive diff succeeds");
+        assert_eq!(selected.total_changes(), 0, "unexpected selected changes");
+        assert_eq!(selected.total_files(), 0, "unexpected selected files");
+    }
+
+    #[test]
+    fn test_show_interactive_propagates_stdin_error() {
+        if is_interactive_child() {
+            let result = make_result("stdin.rs", vec![make_entry("alpha", 1)]);
+            let error = show_interactive(&result, false).expect_err("a broken stdin must fail");
+            assert!(
+                format!("{error}").contains("IO error"),
+                "unexpected error message: {error}"
+            );
+            return;
+        }
+        let directory =
+            File::open(env!("CARGO_MANIFEST_DIR")).expect("the project directory opens");
+        let output = spawn_interactive_child_with_stdin(
+            "test_show_interactive_propagates_stdin_error",
+            directory
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "interactive child failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
+
+    #[test]
+    fn test_show_interactive_apply_flow() {
+        if is_interactive_child() {
+            run_apply_scenario(false);
+            return;
+        }
+        let output =
+            spawn_interactive_child("test_show_interactive_apply_flow", b"y\nn\nbogus\na\n");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "interactive child failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("Applied"), "missing 'Applied' in {stdout}");
+        assert!(stdout.contains("Skipped"), "missing 'Skipped' in {stdout}");
+        assert!(
+            stdout.contains("Invalid input, skipping"),
+            "missing invalid input notice in {stdout}"
+        );
+        assert!(
+            stdout.contains("Applying all remaining changes"),
+            "missing bulk apply notice in {stdout}"
+        );
+        assert!(
+            stdout.contains("Selected 3 changes for application"),
+            "missing selected total in {stdout}"
+        );
+    }
+
+    #[test]
+    fn test_show_interactive_alias_flow_with_color() {
+        if is_interactive_child() {
+            run_alias_scenario(true);
+            return;
+        }
+        let output = spawn_interactive_child(
+            "test_show_interactive_alias_flow_with_color",
+            b"yes\nno\nall\n"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "interactive child failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("Applied"), "missing 'Applied' in {stdout}");
+        assert!(stdout.contains("Skipped"), "missing 'Skipped' in {stdout}");
+        assert!(
+            stdout.contains("Applying all remaining changes"),
+            "missing bulk apply notice in {stdout}"
+        );
+        assert!(
+            stdout.contains("Selected 2 changes for application"),
+            "missing selected total in {stdout}"
+        );
+        assert!(
+            stdout.contains("\u{1b}[36m"),
+            "colored output is missing cyan codes in {stdout}"
+        );
+    }
+
+    #[test]
+    fn test_show_interactive_quit_flow() {
+        if is_interactive_child() {
+            run_quit_scenario(false);
+            return;
+        }
+        let output = spawn_interactive_child("test_show_interactive_quit_flow", b"q\n");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "interactive child failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("Quit"), "missing 'Quit' in {stdout}");
+        assert!(
+            stdout.contains("Selected 0 changes for application"),
+            "missing selected total in {stdout}"
+        );
+    }
+
+    #[test]
+    fn test_show_interactive_quit_alias_flow_with_color() {
+        if is_interactive_child() {
+            run_quit_scenario(true);
+            return;
+        }
+        let output = spawn_interactive_child(
+            "test_show_interactive_quit_alias_flow_with_color",
+            b"quit\n"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "interactive child failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("Quit"), "missing 'Quit' in {stdout}");
+        assert!(
+            stdout.contains("Selected 0 changes for application"),
+            "missing selected total in {stdout}"
+        );
     }
 }

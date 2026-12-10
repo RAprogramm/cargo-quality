@@ -295,8 +295,11 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         out,
         "    {} {}",
         "OPTIONS:".fg::<Blue>().dimmed(),
-        "--dry-run, -d | --recursive, -r | --max-lines <N> | --strategy <STRATEGY> | --pure-lines"
-            .fg::<Magenta>()
+        concat!(
+            "--dry-run, -d | --recursive, -r | --max-lines <N> | ",
+            "--strategy <STRATEGY> | --verify=false | --pure-lines"
+        )
+        .fg::<Magenta>()
     )?;
     writeln!(
         out,
@@ -309,7 +312,7 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
     writeln!(
         out,
         "             {}",
-        "cargo qual split src/ --recursive --pure-lines --max-lines 500"
+        "cargo qual split src/ --recursive --dry-run --max-lines 500"
             .fg::<Cyan>()
             .italic()
     )?;
@@ -328,7 +331,12 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         out,
         "    {} {}",
         "OPTIONS:".fg::<Blue>().dimmed(),
-        "--include-tests | --include-docs | --include-imports | --include-mods | --include-blanks | --format <text|json>".fg::<Magenta>()
+        concat!(
+            "--include-tests | --include-docs | --include-imports | --include-mods | ",
+            "--include-blanks | --min-lines <N> | --sort <path|total|pure> | ",
+            "--format <text|json>"
+        )
+        .fg::<Magenta>()
     )?;
     writeln!(
         out,

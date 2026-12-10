@@ -97,7 +97,14 @@ mod tests {
         let path = temp.path().join("a.rs");
         fs::write(
             &path,
-            "//! Module doc\n\nfn main() {\n    // note\n    let x = std::fs::read_to_string(\"f\");\n}\n"
+            concat!(
+                "//! Module doc\n",
+                "\n",
+                "fn main() {\n",
+                "    // note\n",
+                "    let x = std::fs::read_to_string(\"f\");\n",
+                "}\n"
+            )
         )
         .unwrap();
         let applied = apply_diff(&diff_for(&path)).unwrap();
@@ -118,7 +125,12 @@ mod tests {
         let path = temp.path().join("c.rs");
         fs::write(
             &path,
-            "fn main() {\n    let a = std::fs::read_to_string(\"a\");\n    let b = std::fs::read_to_string(\"b\");\n}\n"
+            concat!(
+                "fn main() {\n",
+                "    let a = std::fs::read_to_string(\"a\");\n",
+                "    let b = std::fs::read_to_string(\"b\");\n",
+                "}\n"
+            )
         )
         .unwrap();
         let applied = apply_diff(&diff_for(&path)).unwrap();
@@ -133,7 +145,12 @@ mod tests {
         let path = temp.path().join("d.rs");
         fs::write(
             &path,
-            "fn main() {\n    let a = std::fs::read(\"x\");\n    let b = crate::helpers::read(\"y\");\n}\n"
+            concat!(
+                "fn main() {\n",
+                "    let a = std::fs::read(\"x\");\n",
+                "    let b = crate::helpers::read(\"y\");\n",
+                "}\n"
+            )
         )
         .unwrap();
         let result = diff_for(&path);

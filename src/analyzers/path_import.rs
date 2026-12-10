@@ -205,7 +205,15 @@ mod tests {
 
     #[test]
     fn test_fix_preserves_comments_and_blank_lines() {
-        let content = "// top comment\nfn main() {\n    // inline note\n    let x = std::fs::read_to_string(\"f\");\n\n    let _ = x;\n}\n";
+        let content = concat!(
+            "// top comment\n",
+            "fn main() {\n",
+            "    // inline note\n",
+            "    let x = std::fs::read_to_string(\"f\");\n",
+            "\n",
+            "    let _ = x;\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 1);
         assert!(output.contains("// top comment"), "top comment preserved");
@@ -231,7 +239,12 @@ mod tests {
 
     #[test]
     fn test_fix_dedups_repeated_import() {
-        let content = "fn main() {\n    let a = std::fs::read_to_string(\"a\");\n    let b = std::fs::read_to_string(\"b\");\n}\n";
+        let content = concat!(
+            "fn main() {\n",
+            "    let a = std::fs::read_to_string(\"a\");\n",
+            "    let b = std::fs::read_to_string(\"b\");\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 2);
         assert_eq!(output.matches("use std::fs::read_to_string;").count(), 1);
@@ -239,7 +252,12 @@ mod tests {
 
     #[test]
     fn test_fix_skips_short_name_collision() {
-        let content = "fn main() {\n    let a = std::fs::read(\"x\");\n    let b = crate::helpers::read(\"y\");\n}\n";
+        let content = concat!(
+            "fn main() {\n",
+            "    let a = std::fs::read(\"x\");\n",
+            "    let b = crate::helpers::read(\"y\");\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 0);
         assert!(output.contains("std::fs::read(\"x\")"));
@@ -250,7 +268,12 @@ mod tests {
 
     #[test]
     fn test_fix_same_path_repeated_is_not_collision() {
-        let content = "fn main() {\n    let a = std::fs::read(\"x\");\n    let b = std::fs::read(\"y\");\n}\n";
+        let content = concat!(
+            "fn main() {\n",
+            "    let a = std::fs::read(\"x\");\n",
+            "    let b = std::fs::read(\"y\");\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 2);
         assert_eq!(output.matches("use std::fs::read;").count(), 1);
@@ -284,7 +307,15 @@ mod tests {
 
     #[test]
     fn test_fix_skips_name_bound_by_local_fn() {
-        let content = "fn read(path: &str) -> &str {\n    path\n}\n\nfn main() {\n    let a = std::fs::read(\"x\");\n}\n";
+        let content = concat!(
+            "fn read(path: &str) -> &str {\n",
+            "    path\n",
+            "}\n",
+            "\n",
+            "fn main() {\n",
+            "    let a = std::fs::read(\"x\");\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
@@ -292,7 +323,13 @@ mod tests {
 
     #[test]
     fn test_fix_skips_name_bound_by_local_binding() {
-        let content = "fn main() {\n    let read = 1;\n    let a = std::fs::read(\"x\");\n    let _ = read;\n}\n";
+        let content = concat!(
+            "fn main() {\n",
+            "    let read = 1;\n",
+            "    let a = std::fs::read(\"x\");\n",
+            "    let _ = read;\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
@@ -308,7 +345,17 @@ mod tests {
 
     #[test]
     fn test_fix_inserts_import_into_nested_module() {
-        let content = "fn top() {\n    let a = std::fs::read_to_string(\"a\");\n}\n\nmod inner {\n    fn f() {\n        let b = std::fs::read_to_string(\"b\");\n    }\n}\n";
+        let content = concat!(
+            "fn top() {\n",
+            "    let a = std::fs::read_to_string(\"a\");\n",
+            "}\n",
+            "\n",
+            "mod inner {\n",
+            "    fn f() {\n",
+            "        let b = std::fs::read_to_string(\"b\");\n",
+            "    }\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 2);
         assert_eq!(output.matches("use std::fs::read_to_string;").count(), 2);
@@ -322,7 +369,17 @@ mod tests {
 
     #[test]
     fn test_fix_respects_names_inherited_via_super_glob() {
-        let content = "fn read() {}\n\nmod inner {\n    use super::*;\n\n    fn f() {\n        let x = std::fs::read(\"f\");\n    }\n}\n";
+        let content = concat!(
+            "fn read() {}\n",
+            "\n",
+            "mod inner {\n",
+            "    use super::*;\n",
+            "\n",
+            "    fn f() {\n",
+            "        let x = std::fs::read(\"f\");\n",
+            "    }\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
@@ -330,7 +387,19 @@ mod tests {
 
     #[test]
     fn test_fix_skips_when_descendant_uses_name_bare() {
-        let content = "fn parent_call() {\n    let a = std::fs::read(\"f\");\n}\n\nmod inner {\n    use super::*;\n\n    fn g() {\n        read(\"x\");\n    }\n}\n";
+        let content = concat!(
+            "fn parent_call() {\n",
+            "    let a = std::fs::read(\"f\");\n",
+            "}\n",
+            "\n",
+            "mod inner {\n",
+            "    use super::*;\n",
+            "\n",
+            "    fn g() {\n",
+            "        read(\"x\");\n",
+            "    }\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 0);
         assert_eq!(output, content);
@@ -338,7 +407,19 @@ mod tests {
 
     #[test]
     fn test_fix_allows_test_module_with_super_glob() {
-        let content = "fn top() {\n    let a = std::fs::read_to_string(\"a\");\n}\n\nmod tests {\n    use super::*;\n\n    fn t() {\n        let b = std::fs::read_to_string(\"b\");\n    }\n}\n";
+        let content = concat!(
+            "fn top() {\n",
+            "    let a = std::fs::read_to_string(\"a\");\n",
+            "}\n",
+            "\n",
+            "mod tests {\n",
+            "    use super::*;\n",
+            "\n",
+            "    fn t() {\n",
+            "        let b = std::fs::read_to_string(\"b\");\n",
+            "    }\n",
+            "}\n"
+        );
         let (fixed, output) = apply_fix(content);
         assert_eq!(fixed, 2);
         assert!(!output.contains("std::fs::read_to_string("));

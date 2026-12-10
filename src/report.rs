@@ -365,6 +365,24 @@ pub struct GlobalReportRenderer<'report> {
 impl<'report> GlobalReportRenderer<'report> {
     /// Display summary only (total issues and fixable count).
     pub fn compact(&self, color: bool) -> String {
+        self.summary(color)
+    }
+
+    /// Display one report per file with full issue details.
+    pub fn detailed(&self, color: bool) -> String {
+        let mut output = String::new();
+        for report in &self.report.reports {
+            if report.total_issues() > 0 {
+                output.push_str(&format!("{report}\n"));
+            }
+        }
+        output.push('\n');
+        output.push_str(&self.summary(color));
+        output
+    }
+
+    /// Render the shared issue and fixable counters.
+    fn summary(&self, color: bool) -> String {
         let mut output = String::new();
         if color {
             output.push_str(&format!(
@@ -436,11 +454,11 @@ impl<'report> GlobalReportRenderer<'report> {
         output
     }
 
-    /// Display detailed report with grid layout (verbose mode).
+    /// Display grouped issues in a terminal-width-aware grid.
     ///
     /// Groups issues by analyzer and message across all files,
     /// then shows which files have each issue in grid layout.
-    pub fn verbose(&self, color: bool) -> String {
+    pub fn grouped(&self, color: bool) -> String {
         type FileLines = Vec<(String, Vec<usize>)>;
         type MessageGroups = HashMap<String, FileLines>;
         type AnalyzerGroups = HashMap<String, MessageGroups>;
@@ -479,21 +497,8 @@ impl<'report> GlobalReportRenderer<'report> {
             .unwrap_or(170);
         let columns = calculate_columns(&rendered_analyzers, term_width);
         let mut output = render_grid(&rendered_analyzers, columns);
-        if color {
-            output.push_str(&format!(
-                "\n{}: {}\n",
-                "Total issues".green().bold(),
-                self.report.total_issues().to_string().green().bold()
-            ));
-            output.push_str(&format!(
-                "{}: {}\n",
-                "Fixable".green().bold(),
-                self.report.total_fixable().to_string().green().bold()
-            ));
-        } else {
-            output.push_str(&format!("\nTotal issues: {}\n", self.report.total_issues()));
-            output.push_str(&format!("Fixable: {}\n", self.report.total_fixable()));
-        }
+        output.push('\n');
+        output.push_str(&self.summary(color));
         output
     }
 }
@@ -627,6 +632,47 @@ mod tests {
         assert!(output.contains("analyzer1"));
         assert!(output.contains("analyzer2"));
         assert!(output.contains("Total issues: 2"));
+    }
+
+    fn global_report_with_issue() -> GlobalReport {
+        let mut report = Report::new("test.rs".to_string());
+        report.add_result(
+            "test_analyzer".to_string(),
+            AnalysisResult {
+                issues:        vec![Issue::new(
+                    42,
+                    15,
+                    "Test issue".to_string(),
+                    crate::analyzer::Fix::None
+                )],
+                fixable_count: 0
+            }
+        );
+        let mut global = GlobalReport::new();
+        global.add_report(report);
+        global
+    }
+
+    #[test]
+    fn test_renderer_compact_returns_summary() {
+        let output = global_report_with_issue().renderer().compact(false);
+        assert_eq!(output, "Total issues: 1\nFixable: 0\n");
+    }
+
+    #[test]
+    fn test_renderer_grouped_contains_analyzer_file_and_line() {
+        let output = global_report_with_issue().renderer().grouped(false);
+        assert!(output.contains("[test_analyzer] - 1 issues"));
+        assert!(output.contains("test.rs"));
+        assert!(output.contains("42"));
+    }
+
+    #[test]
+    fn test_renderer_detailed_contains_full_issue_location() {
+        let output = global_report_with_issue().renderer().detailed(false);
+        assert!(output.contains("Quality report for: test.rs"));
+        assert!(output.contains("42:15 - Test issue"));
+        assert!(output.contains("Total issues: 1"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2025 RAprogramm <andrey.rozanov.vl@gmail.com>
 # SPDX-License-Identifier: MIT
-
+---
 name: CI
 
 on:
@@ -63,27 +63,29 @@ jobs:
         id: version
         run: |
           VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
-            echo "changed=false" >> $GITHUB_OUTPUT
-          else
-            echo "changed=true" >> $GITHUB_OUTPUT
-          fi
+          {
+            echo "version=$VERSION"
+            if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+              echo "changed=false"
+            else
+              echo "changed=true"
+            fi
+          } >> "$GITHUB_OUTPUT"
       - name: Detect context
         id: context
         run: |
-          # Is this a semver tag push?
-          if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-            echo "is_release=true" >> $GITHUB_OUTPUT
-            echo "should_release=false" >> $GITHUB_OUTPUT
-          # Is this a main branch push with version change?
-          elif [[ "$GITHUB_REF" == "refs/heads/main" && "${{ steps.version.outputs.changed }}" == "true" ]]; then
-            echo "is_release=false" >> $GITHUB_OUTPUT
-            echo "should_release=true" >> $GITHUB_OUTPUT
-          else
-            echo "is_release=false" >> $GITHUB_OUTPUT
-            echo "should_release=false" >> $GITHUB_OUTPUT
-          fi
+          {
+            if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              echo "is_release=true"
+              echo "should_release=false"
+            elif [[ "$GITHUB_REF" == "refs/heads/main" && "${{ steps.version.outputs.changed }}" == "true" ]]; then
+              echo "is_release=false"
+              echo "should_release=true"
+            else
+              echo "is_release=false"
+              echo "should_release=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
 
   fmt:
     name: Format
@@ -108,7 +110,21 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --all-targets --all-features -- -D warnings -W clippy::pedantic -W clippy::nursery
+
+  yaml-lint:
+    name: YAML Lint
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.is_release == 'true' || needs.changes.outputs.should_release == 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check GitHub Actions workflows
+        uses: docker://rhysd/actionlint:1.7.7
+      - name: Check YAML syntax and style
+        uses: ibiqlik/action-yamllint@v3
+        with:
+          conf_file: .yamllint.yml
 
   audit:
     name: Security Audit
@@ -188,6 +204,8 @@ jobs:
       - run: cargo doc --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Run documentation tests
+        run: cargo test --doc --all-features
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-rdme
@@ -349,16 +367,16 @@ jobs:
           VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
           TAG="v$VERSION"
           MAJOR="${TAG%%.*}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "major=$MAJOR" >> $GITHUB_OUTPUT
-
-          # Check if tag exists
-          if git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "tag_exists=true" >> $GITHUB_OUTPUT
-          else
-            echo "tag_exists=false" >> $GITHUB_OUTPUT
-          fi
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "major=$MAJOR"
+            if git rev-parse "$TAG" >/dev/null 2>&1; then
+              echo "tag_exists=true"
+            else
+              echo "tag_exists=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create release tag
         if: steps.setup.outputs.tag_exists == 'false'

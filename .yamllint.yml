@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 RAprogramm <andrey.rozanov.vl@gmail.com>
+# SPDX-License-Identifier: MIT
+---
+extends: default
+rules:
+  document-start:
+    present: true
+  line-length:
+    max: 160
+    level: error
+  truthy:
+    check-keys: false

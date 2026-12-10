@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2025 RAprogramm <andrey.rozanov.vl@gmail.com>
 # SPDX-License-Identifier: MIT
-
+---
 name: 'Cargo Quality Analyzer'
 description: 'Professional Rust code quality analysis with hardcoded standards'
 author: 'RAprogramm'
@@ -72,28 +72,37 @@ runs:
 
     - name: Build cargo-quality
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        cd ${{ github.action_path }}
+        cd "$ACTION_PATH"
         if [ ! -f target/release/cargo-qual ]; then
           cargo build --release
         fi
 
     - name: Run analysis
       id: analyze
+      continue-on-error: true
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_ANALYZER: ${{ inputs.analyzer }}
+        BINARY: ${{ github.action_path }}/target/release/cargo-qual
       run: |
-        ANALYZER_ARG=""
-        if [ -n "${{ inputs.analyzer }}" ]; then
-          ANALYZER_ARG="-a ${{ inputs.analyzer }}"
+        ANALYZER_ARG=()
+        if [ -n "$INPUT_ANALYZER" ]; then
+          ANALYZER_ARG=(-a "$INPUT_ANALYZER")
         fi
-
-        OUTPUT=$(${{ github.action_path }}/target/release/cargo-qual check ${{ inputs.path }} -v $ANALYZER_ARG 2>&1) || true
-
+        OUTPUT=$("$BINARY" check "$INPUT_PATH" "${ANALYZER_ARG[@]}" 2>&1) || true
+        printf '%s\n' "$OUTPUT" > "$RUNNER_TEMP/cargo-quality-analysis.txt"
         echo "Analysis output:"
-        echo "$OUTPUT"
+        printf '%s\n' "$OUTPUT"
 
         count_for() {
-          { echo "$OUTPUT" | grep -oP "\[$1\] - \K\d+" || true; } | head -1
+          {
+            printf '%s\n' "$OUTPUT" | grep -o "\[$1\] - [0-9]*" | head -1 \
+              | grep -o "[0-9][0-9]*$"
+          } || true
         }
 
         PATH_IMPORT=$(count_for path_import); PATH_IMPORT=${PATH_IMPORT:-0}
@@ -102,46 +111,50 @@ runs:
         INLINE_COMMENTS=$(count_for inline_comments); INLINE_COMMENTS=${INLINE_COMMENTS:-0}
         MOD_RS=$(count_for mod_rs); MOD_RS=${MOD_RS:-0}
 
-        TOTAL=$({ echo "$OUTPUT" | grep -oP 'Total issues:\s*\K\d+' || true; } | head -1)
+        TOTAL=$({
+          printf '%s\n' "$OUTPUT" | grep -o "Total issues: [0-9]*" | head -1 \
+            | grep -o "[0-9][0-9]*$"
+        } || true)
         TOTAL=${TOTAL:-0}
 
-        echo "total_issues=$TOTAL" >> $GITHUB_OUTPUT
-        echo "path_import_issues=$PATH_IMPORT" >> $GITHUB_OUTPUT
-        echo "format_args_issues=$FORMAT_ARGS" >> $GITHUB_OUTPUT
-        echo "empty_lines_issues=$EMPTY_LINES" >> $GITHUB_OUTPUT
-        echo "inline_comments_issues=$INLINE_COMMENTS" >> $GITHUB_OUTPUT
-        echo "mod_rs_issues=$MOD_RS" >> $GITHUB_OUTPUT
-
-        if [ "$TOTAL" -gt 0 ]; then
-          echo "has_issues=true" >> $GITHUB_OUTPUT
-        else
-          echo "has_issues=false" >> $GITHUB_OUTPUT
-        fi
-
-        echo "OUTPUT<<EOF" >> $GITHUB_ENV
-        echo "$OUTPUT" >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
-
-        if [ "${{ inputs.fail_on_issues }}" = "true" ] && [ "$TOTAL" -gt 0 ]; then
-          echo "::error::Found $TOTAL code quality issues"
-          exit 1
-        fi
+        {
+          echo "total_issues=$TOTAL"
+          echo "path_import_issues=$PATH_IMPORT"
+          echo "format_args_issues=$FORMAT_ARGS"
+          echo "empty_lines_issues=$EMPTY_LINES"
+          echo "inline_comments_issues=$INLINE_COMMENTS"
+          echo "mod_rs_issues=$MOD_RS"
+          if [ "$TOTAL" -gt 0 ]; then
+            echo "has_issues=true"
+          else
+            echo "has_issues=false"
+          fi
+        } >> "$GITHUB_OUTPUT"
 
     - name: Post PR comment
       if: inputs.post_comment == 'true' && github.event_name == 'pull_request'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        UPDATE_COMMENT: ${{ inputs.update_comment }}
+        TOTAL_ISSUES: ${{ steps.analyze.outputs.total_issues }}
+        PATH_ISSUES: ${{ steps.analyze.outputs.path_import_issues }}
+        FORMAT_ISSUES: ${{ steps.analyze.outputs.format_args_issues }}
+        EMPTY_ISSUES: ${{ steps.analyze.outputs.empty_lines_issues }}
+        INLINE_ISSUES: ${{ steps.analyze.outputs.inline_comments_issues }}
+        MOD_RS_ISSUES: ${{ steps.analyze.outputs.mod_rs_issues }}
       run: |
         MARKER="<!-- cargo-quality-report -->"
-        PR_NUMBER=${{ github.event.pull_request.number }}
+        OUTPUT=$(cat "$RUNNER_TEMP/cargo-quality-analysis.txt")
 
-        TOTAL=${{ steps.analyze.outputs.total_issues }}
-        PATH_IMPORT=${{ steps.analyze.outputs.path_import_issues }}
-        FORMAT_ARGS=${{ steps.analyze.outputs.format_args_issues }}
-        EMPTY_LINES=${{ steps.analyze.outputs.empty_lines_issues }}
-        INLINE_COMMENTS=${{ steps.analyze.outputs.inline_comments_issues }}
-        MOD_RS=${{ steps.analyze.outputs.mod_rs_issues }}
+        TOTAL=$TOTAL_ISSUES
+        PATH_IMPORT=$PATH_ISSUES
+        FORMAT_ARGS=$FORMAT_ISSUES
+        EMPTY_LINES=$EMPTY_ISSUES
+        INLINE_COMMENTS=$INLINE_ISSUES
+        MOD_RS=$MOD_RS_ISSUES
 
         # Build verdict section
         if [ "$TOTAL" -eq 0 ]; then
@@ -159,11 +172,11 @@ runs:
           if [ "$1" -eq 0 ]; then echo "✅"; else echo "❌"; fi
         }
 
-        STATUS_PATH=$(get_status $PATH_IMPORT)
-        STATUS_FORMAT=$(get_status $FORMAT_ARGS)
-        STATUS_EMPTY=$(get_status $EMPTY_LINES)
-        STATUS_INLINE=$(get_status $INLINE_COMMENTS)
-        STATUS_MOD_RS=$(get_status $MOD_RS)
+        STATUS_PATH=$(get_status "$PATH_IMPORT")
+        STATUS_FORMAT=$(get_status "$FORMAT_ARGS")
+        STATUS_EMPTY=$(get_status "$EMPTY_LINES")
+        STATUS_INLINE=$(get_status "$INLINE_COMMENTS")
+        STATUS_MOD_RS=$(get_status "$MOD_RS")
 
         # Build comment with professional UI
         COMMENT="$MARKER
@@ -214,19 +227,36 @@ runs:
         ---
         <sub>[Cargo Quality](https://github.com/RAprogramm/cargo-quality)</sub>"
 
-        if [ "${{ inputs.update_comment }}" = "true" ]; then
-          EXISTING=$(gh api repos/${{ github.repository }}/issues/${PR_NUMBER}/comments \
+        if [ "$UPDATE_COMMENT" = "true" ]; then
+          EXISTING=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" \
             --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -1)
 
           if [ -n "$EXISTING" ]; then
-            gh api repos/${{ github.repository }}/issues/comments/${EXISTING} \
+            gh api "repos/$REPO/issues/comments/$EXISTING" \
               -X PATCH -f body="$COMMENT"
             echo "Updated existing comment"
           else
-            gh pr comment $PR_NUMBER --body "$COMMENT"
+            gh pr comment "$PR_NUMBER" --body "$COMMENT"
             echo "Created new comment"
           fi
         else
-          gh pr comment $PR_NUMBER --body "$COMMENT"
+          gh pr comment "$PR_NUMBER" --body "$COMMENT"
           echo "Created new comment"
         fi
+
+    - name: Fail on issues
+      if: >-
+        always() &&
+        (steps.analyze.outcome == 'failure' ||
+        (inputs.fail_on_issues == 'true' && steps.analyze.outputs.has_issues == 'true'))
+      shell: bash
+      env:
+        HAS_ISSUES: ${{ steps.analyze.outputs.has_issues }}
+        TOTAL_ISSUES: ${{ steps.analyze.outputs.total_issues }}
+      run: |
+        if [ "$HAS_ISSUES" = "true" ]; then
+          echo "::error::Found $TOTAL_ISSUES code quality issues"
+        else
+          echo "::error::Code quality analysis failed to complete"
+        fi
+        exit 1

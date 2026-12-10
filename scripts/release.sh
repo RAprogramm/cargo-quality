@@ -7,6 +7,15 @@
 
 set -euo pipefail
 
+DRY_RUN="${DRY_RUN:-0}"
+
+is_dry_run() {
+    case "${DRY_RUN,,}" in
+        1|true|yes|on) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -72,14 +81,22 @@ run_checks() {
     log_info "cargo clippy --all-targets --all-features -- -D warnings"
     cargo clippy --all-targets --all-features -- -D warnings -W clippy::pedantic -W clippy::nursery 2>/dev/null
 
-    log_info "cargo test"
-    cargo test --quiet 2>/dev/null
+    log_info "cargo test --all-features"
+    cargo test --quiet --all-features 2>/dev/null
+
+    if command -v cargo-nextest >/dev/null 2>&1; then
+        log_info "cargo nextest run --all-features"
+        cargo nextest run --all-features 2>/dev/null
+    fi
+
+    log_info "cargo doc --no-deps --all-features"
+    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features 2>/dev/null
 
     log_info "cargo audit"
     cargo audit 2>/dev/null
 
-    log_info "cargo qual check"
-    cargo run -- check 2>/dev/null
+    log_info "cargo qual check src/"
+    cargo run --quiet --bin cargo-qual -- check src/ 2>/dev/null
 
     log_ok "All checks passed"
 }
@@ -87,16 +104,17 @@ run_checks() {
 update_cargo_toml() {
     local new_version=$1
     log_info "Updating Cargo.toml to version $new_version"
-    if [[ $DRY_RUN -eq 1 ]]; then
+    if is_dry_run; then
         log_warn "DRY RUN: would update Cargo.toml version to $new_version"
         return
     fi
-    sed -i "s/^version = \".*\"/version = \"$new_version\"/" Cargo.toml
+    sed -i.bak "s/^version = \".*\"/version = \"$new_version\"/" Cargo.toml
+    rm -f Cargo.toml.bak
 }
 
 generate_changelog() {
     log_info "Generating changelog with git-cliff"
-    if [[ $DRY_RUN -eq 1 ]]; then
+    if is_dry_run; then
         log_warn "DRY RUN: would run git-cliff"
         return
     fi
@@ -110,7 +128,7 @@ commit_and_tag() {
 
     log_info "Committing changes and creating tag $tag"
 
-    if [[ $DRY_RUN -eq 1 ]]; then
+    if is_dry_run; then
         log_warn "DRY RUN: would commit Cargo.toml CHANGELOG.md and create tag $tag"
         return
     fi
@@ -125,7 +143,7 @@ push_changes() {
     local tag="v$1"
 
     log_info "Pushing to origin..."
-    if [[ $DRY_RUN -eq 1 ]]; then
+    if is_dry_run; then
         log_warn "DRY RUN: would push commit and tag $tag"
         return
     fi
@@ -146,7 +164,8 @@ main() {
     log_info "Starting release process..."
 
     # Check we're on main
-    local branch=$(git branch --show-current)
+    local branch
+    branch=$(git branch --show-current)
     if [[ $branch != "main" ]]; then
         log_err "Not on main branch (current: $branch). Switch to main first."
         exit 1
@@ -159,13 +178,15 @@ main() {
         exit 1
     fi
 
-    local current_version=$(get_current_version)
+    local current_version
+    current_version=$(get_current_version)
     log_info "Current version: $current_version"
 
-    local new_version=$(bump_version "$current_version" "$bump_arg")
+    local new_version
+    new_version=$(bump_version "$current_version" "$bump_arg")
     log_info "New version: $new_version"
 
-    if [[ $DRY_RUN -eq 1 ]]; then
+    if is_dry_run; then
         log_warn "=== DRY RUN MODE ==="
     fi
 

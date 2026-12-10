@@ -47,7 +47,6 @@ Professional Rust code quality analysis with hardcoded standards.
 `cargo-quality` is a zero-configuration code quality tool that enforces
 consistent standards across Rust projects. All rules are embedded in the
 binary, ensuring uniform analysis across your entire codebase.
-
 ### Modules
 
 This library provides:
@@ -59,7 +58,8 @@ This library provides:
 - **`report`** - Analysis report generation
 - **`error`** - Error types for quality operations
 - **`splitter`** - Automatic splitting of large Rust files into submodules
-- **`pure_code`** - Pure code line counting (excludes tests, docs, imports, blanks)
+- **`pure_code`** - Pure code line counting (excludes tests, docs,
+  imports, blanks)
 
 ### Quick Start
 
@@ -250,7 +250,7 @@ cargo qual completions zsh > ~/.local/share/zsh/site-functions/_cargo-quality
 
 ## Requirements
 
-- Rust 1.90 or higher
+- Rust 1.100 or higher
 - cargo +nightly (for fmt command)
 
 <div align="right"><a href="#table-of-contents">Back to top</a></div>
@@ -301,7 +301,7 @@ Options:
 
 **Output Modes:**
 
-**Compact Mode (Default)** - Groups identical messages together with grid layout:
+**Grouped Mode (Default)** - Groups identical messages together with grid layout:
 ```
 [empty_lines] - 42 issues          [format_args] - 7 issues
 ────────────────────────────       ────────────────────────────
@@ -321,14 +321,26 @@ Features:
 - **Smart grouping** - Identical issues grouped across all files
 - **File-by-file breakdown** - Shows which files have each issue
 
+When no issues are found, the summary mode is printed instead:
+```
+Total issues: 0
+Fixable: 0
+```
+
 **Verbose Mode (--verbose flag)** - Shows every issue separately with full details:
 ```
+Quality report for: src/report.rs
+====================================
+
 [empty_lines]
   74:1 - Empty line in function body indicates untamed complexity
     Fix:
   78:1 - Empty line in function body indicates untamed complexity
     Fix:
   ...
+
+Total issues: 1
+Fixable: 0
 ```
 
 **Colored Output (--color flag)** - Syntax highlighting for better readability:
@@ -388,11 +400,15 @@ cargo qual fix -a path_import
 
 ### fmt
 
-Format code using cargo +nightly fmt with hardcoded project standards.
+Format code using nightly rustfmt with hardcoded project standards.
 
 ```bash
 cargo qual fmt [PATH]
 ```
+
+`PATH` may point to a single Rust file or to a directory; only Rust sources
+under that path are formatted. The command uses the nightly toolchain because
+several of the settings below are unstable rustfmt options.
 
 This command uses the following hardcoded configuration:
 - `max_width = 99`
@@ -410,8 +426,14 @@ The configuration is passed via command-line arguments and does not create or mo
 
 Examples:
 ```bash
+# Format the whole project
 cargo qual fmt
+
+# Format only one directory
 cargo qual fmt src/
+
+# Format a single file
+cargo qual fmt src/main.rs
 ```
 
 ### format
@@ -494,13 +516,39 @@ Options:
 - `--max-lines <N>` - Maximum lines per module file (default: 1000)
 - `--max-impl-lines <N>` - Maximum lines per impl block before splitting (default: 500)
 - `--strategy <STRATEGY>` - Clustering strategy: `one-per-file`, `type-centric`, `call-graph`, `hybrid` (default: `hybrid`)
-- `--snake-case` - Use snake_case for module names (default: true)
-- `--verify` - Run cargo check after split to verify (default: false)
-- `--pure-lines` - Use pure code lines (excluding tests, docs, imports, blanks) for thresholds
-- `--config <PATH>` - Configuration file path
+- `--snake-case` - Use snake_case for module names; pass `--snake-case=false` to disable
+- `--verify` - Run cargo check after split; pass `--verify=false` to disable
+- `--pure-lines` - Count pure code lines instead of total lines; pass `--pure-lines=true` to enable
+- `--config <PATH>` - Configuration file path; CLI flags override it only when explicitly passed
+
+Defaults come from `SplitConfig`: 1000 lines, 500 impl lines, `hybrid` strategy,
+snake_case and verification enabled, pure-line counting disabled.
+
+A configuration file is a TOML document with the same keys:
+
+```toml
+# split.toml
+max_lines = 500
+max_impl_lines = 250
+strategy = "hybrid"
+snake_case = true
+verify = true
+dry_run = false
+use_pure_lines = false
+```
+
+```bash
+cargo qual split src/ --recursive --config split.toml
+```
+
+Command-line flags always win over the configuration file, and settings that
+are not passed on the command line keep the value from the file.
 
 Examples:
 ```bash
+# Preview every oversized file and the exact modules that would be created
+cargo qual split src/ --recursive --dry-run --max-lines 500
+
 # Dry run on a single file
 cargo qual split src/large_module.rs --dry-run
 
@@ -510,9 +558,33 @@ cargo qual split src/large_module.rs
 # Recursively split all large files with pure lines threshold
 cargo qual split src/ --recursive --pure-lines --max-lines 500
 
-# Use custom strategy
-cargo qual split src/lib.rs --strategy call-graph --max-lines 300
+# Use custom strategy and disable verification
+cargo qual split src/lib.rs --strategy call-graph --max-lines 300 --verify=false
 ```
+
+**Preflight report:**
+
+A recursive dry run scans every Rust file, selects files above the threshold,
+and reports the resulting module layout without writing anything:
+
+```text
+Dry run: no files will be written
+Scanned Rust files: 45 in src/
+Split threshold: more than 500 total lines
+Files requiring a split: 8
+
+src/main.rs: 1180 lines -> 3 modules
+  parent after split: 303 lines
+  src/functions_0_0.rs: 501 lines, 10 items
+  ...
+
+Summary: 8 files, 33 planned modules
+```
+
+The preview uses the same thresholds, clustering strategy, and plan builder as
+the actual split, so the candidate list and module layout match the files that
+would be modified. Reported sizes are measured on rendered contents before
+rustfmt runs and may differ slightly from the final files.
 
 **What it does:**
 1. Parses the source file with `syn` (AST, not LSP)
@@ -529,7 +601,7 @@ cargo qual split src/lib.rs --strategy call-graph --max-lines 300
 Count pure code lines excluding tests, documentation, imports, module declarations, and blank lines.
 
 ```bash
-cargo qual lines [PATH] [--include-tests] [--include-docs] [--include-imports] [--include-mods] [--include-blanks] [--format <text|json>]
+cargo qual lines [PATH] [--include-tests] [--include-docs] [--include-imports] [--include-mods] [--include-blanks] [--min-lines <N>] [--sort <path|total|pure>] [--format <text|json>]
 ```
 
 Options:
@@ -538,13 +610,18 @@ Options:
 - `--include-imports` - Include import statement lines
 - `--include-mods` - Include module declaration lines
 - `--include-blanks` - Include blank lines
+- `--min-lines <N>` - Show only files with at least N total lines
+- `--sort <path|total|pure>` - Sort by path, total lines, or pure lines (default: path)
 - `--format <text|json>` - Output format (default: text)
 
 Examples:
 ```bash
 # Count pure code lines (default exclusions)
 cargo qual lines src/analyzers/inline_comments.rs
-# → 979 total, 364 pure (37.2%), tests=0, docs=198, imports=12, mods=357, blanks=48
+# → 955 total, 364 pure (38.1%), tests=345, docs=198, imports=18, mods=0, blanks=30
+
+# List only large files, largest first
+cargo qual lines src/ --min-lines 500 --sort total
 
 # Include everything (total lines)
 cargo qual lines src/ --include-tests --include-docs --include-imports --include-mods --include-blanks

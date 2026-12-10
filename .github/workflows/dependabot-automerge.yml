@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2025 RAprogramm <andrey.rozanov.vl@gmail.com>
 # SPDX-License-Identifier: MIT
-
+---
 name: Dependabot Auto-merge
 
 on:
@@ -22,16 +22,18 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Enable auto-merge for Dependabot PRs
+      - name: Enable auto-merge when the repository is configured for it
         if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr merge --auto --squash "$PR_URL"
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Approve patch and minor updates
-        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr review --approve "$PR_URL"
-        env:
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          AUTO_MERGE=$(gh api "repos/$REPO" --jq .allow_auto_merge)
+          CHECKS=$(gh api "repos/$REPO/branches/main/protection" \
+            --jq '.required_status_checks.contexts' 2>/dev/null || true)
+          if [[ "$AUTO_MERGE" != "true" || -z "$CHECKS" || "$CHECKS" == "[]" ]]; then
+            echo "Auto-merge needs enabled auto-merge and required checks on main; skipping."
+            exit 0
+          fi
+          gh pr merge --auto --squash "$PR_URL"

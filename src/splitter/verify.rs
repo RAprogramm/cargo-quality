@@ -40,11 +40,19 @@ impl Applied {
                 e
             ))
         })?;
-        for f in &self.created_files {
-            let _ = remove_file(f);
+        for file in &self.created_files {
+            if file.exists() {
+                remove_file(file).map_err(|error| {
+                    AppError::internal(format!("rollback: removing {}: {error}", file.display()))
+                })?;
+            }
         }
-        if let Some(dir) = &self.created_dir {
-            let _ = remove_dir(dir);
+        if let Some(dir) = &self.created_dir
+            && dir.exists()
+        {
+            remove_dir(dir).map_err(|error| {
+                AppError::internal(format!("rollback: removing {}: {error}", dir.display()))
+            })?;
         }
         Ok(())
     }
@@ -226,11 +234,54 @@ pub fn format_files(files: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        fs::{create_dir_all, metadata, read_to_string, set_permissions, write},
+        path::{Path, PathBuf}
+    };
+
+    use tempfile::TempDir;
+
     use super::*;
+    use crate::splitter::{
+        config::SplitConfig,
+        plan::{GroupFile, Layout, SplitPlan, build_plan}
+    };
+
+    /// Configuration that never formats and never runs a compiler check.
+    fn offline_config() -> SplitConfig {
+        SplitConfig {
+            format: false,
+            verify: false,
+            ..Default::default()
+        }
+    }
+
+    /// Build a plan that writes a single child file with the given stem.
+    fn manual_plan(source_path: &Path, out_dir: &Path, stem: &str) -> SplitPlan {
+        SplitPlan {
+            source_path:     source_path.to_path_buf(),
+            layout:          Layout::Adjacent,
+            out_dir:         out_dir.to_path_buf(),
+            parent_contents: "// rewritten\n".to_string(),
+            moved:           Vec::new(),
+            files:           vec![GroupFile {
+                stem:         stem.to_string(),
+                item_indices: Vec::new()
+            }]
+        }
+    }
 
     #[test]
     fn test_error_excerpt() {
-        let stderr = "warning: unused import\n--> src/main.rs:1:1\nerror[E0425]: cannot find value `foo`\n --> src/main.rs:5:9\n  |\n5 |     foo();\n  |     ^^^ not found in this scope";
+        let stderr = concat!(
+            "warning: unused import\n",
+            "--> src/main.rs:1:1\n",
+            "error[E0425]: cannot find value `foo`\n",
+            " --> src/main.rs:5:9\n",
+            "  |\n",
+            "5 |     foo();\n",
+            "  |     ^^^ not found in this scope"
+        );
         let excerpt = error_excerpt(stderr);
         assert!(excerpt.contains("error[E0425]"));
         assert!(excerpt.contains("cannot find"));
@@ -250,5 +301,305 @@ mod tests {
         ));
         assert!(manifest.is_some());
         assert!(manifest.unwrap().join("Cargo.toml").exists());
+    }
+
+    #[test]
+    fn test_error_excerpt_limits_number_of_lines() {
+        let stderr: String = (0..20)
+            .map(|idx| format!("error[E000{idx}]: boom\n"))
+            .collect();
+        let excerpt = error_excerpt(&stderr);
+        let lines: Vec<&str> = excerpt.lines().collect();
+        assert_eq!(lines.len(), 12);
+        assert!(lines[0].contains("E0000"));
+    }
+
+    #[test]
+    fn test_error_excerpt_falls_back_to_last_lines() {
+        let stderr: String = (0..20)
+            .map(|idx| format!("warning: note {idx}\n"))
+            .collect();
+        let excerpt = error_excerpt(&stderr);
+        let lines: Vec<&str> = excerpt.lines().collect();
+        assert_eq!(lines.len(), 8);
+        assert!(lines[0].contains("note 12"));
+        assert!(lines[7].contains("note 19"));
+    }
+
+    #[test]
+    fn test_write_plan_writes_children_and_refuses_overwrite() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("sample.rs");
+        let src = "pub struct Foo { bar: i32 }\n";
+        write(&path, src).unwrap();
+        let config = offline_config();
+        let plan = build_plan(&path, src, &config).unwrap();
+        let applied = write_plan(&plan, &config).unwrap();
+        assert!(applied.created_dir.is_some());
+        assert_eq!(applied.created_files.len(), plan.files.len());
+        for file in &applied.created_files {
+            assert!(
+                file.exists(),
+                "child file {} was not created",
+                file.display()
+            );
+        }
+        let parent = read_to_string(&path).unwrap();
+        assert!(parent.contains("mod "));
+        assert!(!parent.contains("pub struct Foo"));
+        let error = write_plan(&plan, &config).unwrap_err();
+        assert!(error.to_string().contains("already exists"));
+        applied.rollback().unwrap();
+        assert!(!applied.created_files[0].exists());
+        assert_eq!(read_to_string(&path).unwrap(), src);
+    }
+
+    #[test]
+    fn test_write_plan_fails_when_parent_file_is_missing() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("missing.rs");
+        let plan = manual_plan(&source, dir.path(), "child");
+        let error = write_plan(&plan, &offline_config()).unwrap_err();
+        assert!(error.to_string().contains("reading"));
+    }
+
+    #[test]
+    fn test_write_plan_fails_when_output_directory_cannot_be_created() {
+        let dir = TempDir::new().unwrap();
+        let blocker = dir.path().join("blocker");
+        write(&blocker, "x").unwrap();
+        let source = dir.path().join("sample.rs");
+        write(&source, "pub struct Foo;\n").unwrap();
+        let plan = manual_plan(&source, &blocker.join("nested"), "child");
+        let error = write_plan(&plan, &offline_config()).unwrap_err();
+        assert!(error.to_string().contains("creating"));
+    }
+
+    #[test]
+    fn test_write_plan_reuses_existing_output_directory() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        write(&source, "pub struct Foo;\n").unwrap();
+        let out_dir = dir.path().join("out");
+        create_dir_all(&out_dir).unwrap();
+        let marker = out_dir.join("keep.txt");
+        write(&marker, "keep").unwrap();
+        let plan = manual_plan(&source, &out_dir, "child");
+        let applied = write_plan(&plan, &offline_config()).unwrap();
+        assert!(applied.created_dir.is_none());
+        assert!(marker.exists());
+        assert!(out_dir.join("child.rs").exists());
+    }
+
+    #[test]
+    fn test_write_plan_fails_when_child_file_cannot_be_written() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        write(&source, "pub struct Foo;\n").unwrap();
+        let out_dir = dir.path().join("out");
+        let plan = manual_plan(&source, &out_dir, "nested/child");
+        let error = write_plan(&plan, &offline_config()).unwrap_err();
+        assert!(error.to_string().contains("writing"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_plan_fails_when_parent_cannot_be_rewritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        write(&source, "pub struct Foo;\n").unwrap();
+        let mut permissions = metadata(&source).unwrap().permissions();
+        permissions.set_mode(0o444);
+        set_permissions(&source, permissions).unwrap();
+        let out_dir = dir.path().join("out");
+        let plan = manual_plan(&source, &out_dir, "child");
+        let error = write_plan(&plan, &offline_config()).unwrap_err();
+        assert!(error.to_string().contains("writing"));
+    }
+
+    #[test]
+    fn test_rollback_reports_failure_when_parent_cannot_be_restored() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("target");
+        create_dir_all(&target).unwrap();
+        let applied = Applied {
+            source_path:   target,
+            parent_backup: "backup".to_string(),
+            created_files: Vec::new(),
+            created_dir:   None,
+            files:         Vec::new()
+        };
+        let error = applied.rollback().unwrap_err();
+        assert!(error.to_string().contains("rollback: restoring"));
+    }
+
+    #[test]
+    fn test_rollback_reports_failure_when_created_file_cannot_be_removed() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        write(&source, "original").unwrap();
+        let child_dir = dir.path().join("child_dir");
+        create_dir_all(&child_dir).unwrap();
+        let applied = Applied {
+            source_path:   source,
+            parent_backup: "original".to_string(),
+            created_files: vec![child_dir],
+            created_dir:   None,
+            files:         Vec::new()
+        };
+        let error = applied.rollback().unwrap_err();
+        assert!(error.to_string().contains("rollback: removing"));
+    }
+
+    #[test]
+    fn test_rollback_reports_failure_when_generated_directory_is_not_empty() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        write(&source, "original").unwrap();
+        let out_dir = dir.path().join("out");
+        create_dir_all(&out_dir).unwrap();
+        write(out_dir.join("leftover.txt"), "x").unwrap();
+        let applied = Applied {
+            source_path:   source,
+            parent_backup: "original".to_string(),
+            created_files: Vec::new(),
+            created_dir:   Some(out_dir.clone()),
+            files:         Vec::new()
+        };
+        let error = applied.rollback().unwrap_err();
+        assert!(error.to_string().contains("rollback: removing"));
+    }
+
+    #[test]
+    fn test_rollback_skips_files_that_no_longer_exist() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        write(&source, "changed").unwrap();
+        let applied = Applied {
+            source_path:   source,
+            parent_backup: "original".to_string(),
+            created_files: vec![dir.path().join("missing.rs")],
+            created_dir:   None,
+            files:         Vec::new()
+        };
+        applied.rollback().unwrap();
+        assert_eq!(
+            read_to_string(dir.path().join("sample.rs")).unwrap(),
+            "original"
+        );
+    }
+
+    #[test]
+    fn test_cargo_check_fails_without_manifest() {
+        let dir = TempDir::new().unwrap();
+        assert!(find_manifest_dir(dir.path()).is_none());
+        let result = cargo_check(dir.path(), false);
+        assert!(!result.ok);
+        assert!(result.stderr.contains("Cargo.toml"));
+    }
+
+    #[test]
+    fn test_cargo_check_reports_spawn_failure_for_missing_directory() {
+        let missing = Path::new("/nonexistent-directory-for-cargo-check");
+        let result = cargo_check(missing, false);
+        assert!(!result.ok);
+        assert!(result.stderr.starts_with("failed to run cargo check"));
+    }
+
+    #[test]
+    fn test_find_manifest_dir_locates_manifest_from_file_and_directory() {
+        let dir = TempDir::new().unwrap();
+        write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n"
+        )
+        .unwrap();
+        let from_dir = find_manifest_dir(dir.path()).unwrap();
+        assert_eq!(from_dir, dir.path());
+        let file = dir.path().join("main.rs");
+        write(&file, "").unwrap();
+        let from_file = find_manifest_dir(&file).unwrap();
+        assert_eq!(from_file, dir.path());
+    }
+
+    #[test]
+    fn test_find_manifest_dir_returns_none_without_manifest() {
+        assert!(find_manifest_dir(Path::new("/")).is_none());
+    }
+
+    #[test]
+    fn test_apply_and_verify_rolls_back_when_check_fails() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path().join("Cargo.toml"), "not a valid manifest\n").unwrap();
+        let source = dir.path().join("sample.rs");
+        let src = "pub struct Foo { bar: i32 }\n";
+        write(&source, src).unwrap();
+        let config = SplitConfig {
+            format: false,
+            verify: true,
+            ..Default::default()
+        };
+        let plan = build_plan(&source, src, &config).unwrap();
+        let error = apply_and_verify(&plan, &config).unwrap_err();
+        assert!(error.to_string().contains("cargo check failed after split"));
+        assert_eq!(read_to_string(&source).unwrap(), src);
+        assert!(!dir.path().join("sample").exists());
+    }
+
+    #[test]
+    fn test_apply_and_verify_skips_check_when_manifest_is_missing() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        let src = "pub struct Foo { bar: i32 }\n";
+        write(&source, src).unwrap();
+        let config = SplitConfig {
+            format: false,
+            verify: true,
+            ..Default::default()
+        };
+        let plan = build_plan(&source, src, &config).unwrap();
+        assert!(find_manifest_dir(&source).is_none());
+        let applied = apply_and_verify(&plan, &config).unwrap();
+        assert!(!applied.created_files.is_empty());
+        assert!(applied.created_files[0].exists());
+    }
+
+    #[test]
+    fn test_apply_and_verify_keeps_split_for_valid_crate() {
+        let dir = TempDir::new().unwrap();
+        write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+        )
+        .unwrap();
+        create_dir_all(dir.path().join("src")).unwrap();
+        write(
+            dir.path().join("src/lib.rs"),
+            "pub fn helper() -> i32 { 42 }\n"
+        )
+        .unwrap();
+        let source = dir.path().join("sample.rs");
+        let src = "pub struct Foo { bar: i32 }\n";
+        write(&source, src).unwrap();
+        let config = SplitConfig {
+            format: false,
+            verify: true,
+            ..Default::default()
+        };
+        let plan = build_plan(&source, src, &config).unwrap();
+        let applied = apply_and_verify(&plan, &config).unwrap();
+        assert!(!applied.created_files.is_empty());
+        assert!(applied.created_files[0].exists());
+        assert!(read_to_string(&source).unwrap().contains("mod "));
+    }
+
+    #[test]
+    fn test_format_files_ignores_empty_and_missing_inputs() {
+        let dir = TempDir::new().unwrap();
+        let missing: PathBuf = dir.path().join("missing.rs");
+        format_files(&[]);
+        format_files(&[missing]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

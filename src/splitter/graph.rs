@@ -13,7 +13,7 @@ use syn::{
 };
 
 /// Unique identifier for a top-level item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct ItemId(pub usize);
 
 /// Node in the dependency graph.

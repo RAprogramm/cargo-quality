@@ -15,29 +15,32 @@
 //! use cargo_quality::splitter::{SplitConfig, split_file};
 //!
 //! let config = SplitConfig::default();
-//! let result = split_file(Path::new("src/large_module.rs"), &config).unwrap();
+//! let result = split_file(Path::new("src/large_module.rs"), &config)?;
 //! println!("Split into {} modules", result.files.len());
+//! # Ok::<(), masterror::AppError>(())
 //! ```
 
-use std::fs::read_to_string;
+use std::{fs::read_to_string, path::Path};
 
-use crate::pure_code::analyze_pure_code;
+use masterror::AppError;
+
 pub mod classify;
 pub mod cluster;
 pub mod config;
 pub mod graph;
 pub mod plan;
+pub mod preview;
 pub mod render;
 pub mod verify;
-
-use std::path::Path;
-
-use masterror::AppError;
 
 pub use crate::splitter::{config::SplitConfig, verify::Applied};
 use crate::{
     error::IoError,
-    splitter::{plan::SplitPlan, verify::apply_and_verify}
+    splitter::{
+        plan::{SplitPlan, build_plan},
+        preview::preview_recursive,
+        verify::apply_and_verify
+    }
 };
 
 /// Split a single Rust file into submodules.
@@ -83,42 +86,17 @@ pub fn split_file(path: &Path, config: &SplitConfig) -> Result<Applied, AppError
 /// # Notes
 ///
 /// - Check if file exceeds max_lines
-/// - Continue with other files
+/// - Return the first traversal, read, parse, or split error
 pub fn split_recursive(path: &Path, config: &SplitConfig) -> Result<Vec<Applied>, AppError> {
-    use ignore::WalkBuilder;
-    let mut results = Vec::new();
-    for entry in WalkBuilder::new(path)
-        .follow_links(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .build()
-        .flatten()
-    {
-        let entry_path = entry.path();
-        if entry.file_type().is_some_and(|ft| ft.is_file())
-            && entry_path.extension().and_then(|s| s.to_str()) == Some("rs")
-        {
-            if let Ok(src) = read_to_string(entry_path) {
-                let line_count = if config.use_pure_lines {
-                    match analyze_pure_code(entry_path, &config.pure_config) {
-                        Ok(stats) => stats.pure_code_lines,
-                        Err(_) => src.lines().count()
-                    }
-                } else {
-                    src.lines().count()
-                };
-                if line_count > config.max_lines {
-                    println!("Splitting {} ({} lines)", entry_path.display(), line_count);
-                    match split_file(entry_path, config) {
-                        Ok(applied) => results.push(applied),
-                        Err(e) => {
-                            eprintln!("Failed to split {}: {}", entry_path.display(), e);
-                        }
-                    }
-                }
-            }
-        }
+    let preview = preview_recursive(path, config)?;
+    let mut results = Vec::with_capacity(preview.files.len());
+    for candidate in preview.files {
+        println!(
+            "Splitting {} ({} lines)",
+            candidate.source_path.display(),
+            candidate.counted_lines
+        );
+        results.push(candidate.apply(config)?);
     }
     Ok(results)
 }
@@ -128,8 +106,6 @@ pub fn dry_run(path: &Path, config: &SplitConfig) -> Result<SplitPlan, AppError>
     let src = read_to_string(path).map_err(IoError::from)?;
     build_plan(path, &src, config)
 }
-
-use crate::splitter::plan::build_plan;
 
 #[cfg(test)]
 mod tests {

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     constants,
-    error::{IoError, ParseError},
+    error::{InvalidConfigError, IoError, ParseError},
     splitter::cluster::Strategy
 };
 
@@ -69,6 +69,20 @@ impl Default for SplitConfig {
 
 impl SplitConfig {
     /// Parse strategy from string.
+    ///
+    /// # Returns
+    ///
+    /// The clustering strategy, falling back to [`Strategy::Hybrid`] for
+    /// unknown names.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use cargo_quality::splitter::{SplitConfig, cluster::Strategy};
+    ///
+    /// let config = SplitConfig::default();
+    /// assert_eq!(config.strategy(), Strategy::Hybrid);
+    /// ```
     pub fn strategy(&self) -> Strategy {
         match self.strategy_str.as_str() {
             "one-per-file" => Strategy::OnePerFile,
@@ -80,18 +94,68 @@ impl SplitConfig {
     }
 
     /// Load configuration from a TOML file.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - Path to the TOML configuration file.
+    ///
+    /// # Returns
+    ///
+    /// The parsed configuration, or an error when the file is unreadable,
+    /// malformed, or declares an unknown strategy.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use std::path::PathBuf;
+    ///
+    /// use cargo_quality::splitter::SplitConfig;
+    ///
+    /// let config = SplitConfig::from_file(&PathBuf::from("split.toml"))?;
+    /// # Ok::<(), masterror::AppError>(())
+    /// ```
     pub fn from_file(path: &PathBuf) -> Result<Self, AppError> {
         let content = read_to_string(path).map_err(IoError::from)?;
-        toml::from_str(&content).map_err(|e| {
+        let config: Self = toml::from_str(&content).map_err(|error| {
             ParseError::from(syn::Error::new(
                 proc_macro2::Span::call_site(),
-                e.to_string()
+                error.to_string()
             ))
-            .into()
-        })
+        })?;
+        if !matches!(
+            config.strategy_str.as_str(),
+            "one-per-file" | "type-centric" | "call-graph" | "hybrid"
+        ) {
+            return Err(InvalidConfigError::new(format!(
+                "unknown split strategy: {}",
+                config.strategy_str
+            ))
+            .into());
+        }
+        Ok(config)
     }
 
     /// Merge with CLI overrides.
+    ///
+    /// Only the values that were explicitly passed on the command line
+    /// replace the configuration, so file-based settings survive.
+    ///
+    /// # Arguments
+    ///
+    /// * `cli` - Overrides collected from the command line.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use cargo_quality::splitter::{SplitConfig, config::CliOverrides};
+    ///
+    /// let mut config = SplitConfig::default();
+    /// config.merge_cli(&CliOverrides {
+    ///     max_lines: Some(250),
+    ///     ..Default::default()
+    /// });
+    /// assert_eq!(config.max_lines, 250);
+    /// ```
     pub fn merge_cli(&mut self, cli: &CliOverrides) {
         if let Some(v) = cli.max_lines {
             self.max_lines = v;
@@ -111,28 +175,87 @@ impl SplitConfig {
         if let Some(v) = cli.dry_run {
             self.dry_run = v;
         }
+        if let Some(v) = cli.pure_lines {
+            self.use_pure_lines = v;
+        }
     }
 }
 
 /// CLI overrides for configuration.
+///
+/// Every field is optional: `None` keeps the value coming from the
+/// configuration file or from the built-in defaults.
+///
+/// # Example
+///
+/// ```no_run
+/// use cargo_quality::splitter::config::CliOverrides;
+///
+/// let overrides = CliOverrides {
+///     max_lines: Some(500),
+///     ..Default::default()
+/// };
+/// assert_eq!(overrides.max_lines, Some(500));
+/// ```
 #[derive(Debug, Default, Clone)]
 pub struct CliOverrides {
+    /// Maximum lines per module file.
     pub max_lines:      Option<usize>,
+    /// Maximum lines per impl block before splitting.
     pub max_impl_lines: Option<usize>,
+    /// Clustering strategy name.
     pub strategy:       Option<String>,
+    /// Whether snake_case module names are used.
     pub snake_case:     Option<bool>,
+    /// Whether the split is verified with `cargo check`.
     pub verify:         Option<bool>,
-    pub dry_run:        Option<bool>
+    /// Whether the split only reports the planned changes.
+    pub dry_run:        Option<bool>,
+    /// Whether pure code lines are used for thresholds.
+    pub pure_lines:     Option<bool>
 }
 
 impl CliOverrides {
+    /// Build overrides from individual command-line values.
+    ///
+    /// # Arguments
+    ///
+    /// * `max_lines` - Maximum lines per module file.
+    /// * `max_impl_lines` - Maximum lines per impl block.
+    /// * `strategy` - Clustering strategy name.
+    /// * `snake_case` - Whether snake_case module names are used.
+    /// * `verify` - Whether the split is verified with `cargo check`.
+    /// * `dry_run` - Whether the split only reports the planned changes.
+    /// * `pure_lines` - Whether pure code lines are used for thresholds.
+    ///
+    /// # Returns
+    ///
+    /// Overrides carrying only the values that were explicitly provided.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use cargo_quality::splitter::config::CliOverrides;
+    ///
+    /// let overrides = CliOverrides::from_args(
+    ///     Some(300),
+    ///     None,
+    ///     Some("hybrid".to_string()),
+    ///     None,
+    ///     Some(false),
+    ///     None,
+    ///     None
+    /// );
+    /// assert_eq!(overrides.max_lines, Some(300));
+    /// ```
     pub fn from_args(
         max_lines: Option<usize>,
         max_impl_lines: Option<usize>,
         strategy: Option<String>,
         snake_case: Option<bool>,
         verify: Option<bool>,
-        dry_run: Option<bool>
+        dry_run: Option<bool>,
+        pure_lines: Option<bool>
     ) -> Self {
         Self {
             max_lines,
@@ -140,7 +263,8 @@ impl CliOverrides {
             strategy,
             snake_case,
             verify,
-            dry_run
+            dry_run,
+            pure_lines
         }
     }
 }
@@ -180,6 +304,22 @@ mod tests {
     }
 
     #[test]
+    fn test_merge_cli_preserves_config_when_overrides_absent() {
+        let mut config = SplitConfig {
+            max_lines: 42,
+            strategy_str: "call-graph".to_string(),
+            verify: false,
+            use_pure_lines: true,
+            ..Default::default()
+        };
+        config.merge_cli(&CliOverrides::default());
+        assert_eq!(config.max_lines, 42);
+        assert_eq!(config.strategy(), Strategy::CallGraph);
+        assert!(!config.verify);
+        assert!(config.use_pure_lines);
+    }
+
+    #[test]
     fn test_load_from_file() {
         let mut file = NamedTempFile::new().unwrap();
         writeln!(
@@ -199,6 +339,15 @@ mod tests {
     }
 
     #[test]
+    fn test_load_from_file_rejects_unknown_strategy() {
+        let mut file = NamedTempFile::new().unwrap();
+        writeln!(file, "strategy = \"bogus\"").unwrap();
+        file.flush().unwrap();
+        let error = SplitConfig::from_file(&file.path().to_path_buf()).unwrap_err();
+        assert!(error.to_string().contains("unknown split strategy"));
+    }
+
+    #[test]
     fn test_merge_cli() {
         let mut config = SplitConfig::default();
         let cli = CliOverrides::from_args(
@@ -207,6 +356,7 @@ mod tests {
             Some("one-per-file".into()),
             Some(false),
             Some(false),
+            Some(true),
             Some(true)
         );
         config.merge_cli(&cli);
@@ -215,5 +365,6 @@ mod tests {
         assert!(!config.snake_case);
         assert!(!config.verify);
         assert!(config.dry_run);
+        assert!(config.use_pure_lines);
     }
 }
