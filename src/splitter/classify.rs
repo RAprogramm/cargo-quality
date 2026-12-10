@@ -493,6 +493,15 @@ mod pathfix {
             }
             visit::visit_path(self, p);
         }
+
+        fn visit_type_param(&mut self, tp: &'ast syn::TypeParam) {
+            // Visit bounds which may contain self:: or super:: paths
+            visit::visit_type_param(self, tp);
+        }
+
+        fn visit_type_param_bound(&mut self, bound: &'ast syn::TypeParamBound) {
+            visit::visit_type_param_bound(self, bound);
+        }
     }
 
     pub fn relative_path_edits(item: &syn::Item) -> Result<Vec<AbsVisEdit>, AppError> {
