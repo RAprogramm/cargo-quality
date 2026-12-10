@@ -227,6 +227,13 @@ fn item_info(item: &Item) -> (String, ItemType) {
                 )
             }
         }
+        Item::Macro(mac) => {
+            if let Some(ident) = &mac.ident {
+                (ident.to_string(), ItemType::Function)
+            } else {
+                ("unknown".to_string(), ItemType::Function)
+            }
+        }
         _ => ("unknown".to_string(), ItemType::Function)
     }
 }

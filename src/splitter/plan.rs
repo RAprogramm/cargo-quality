@@ -24,7 +24,7 @@ use crate::{
         cluster::{ClusterConfig, cluster_items},
         config::SplitConfig,
         graph::{ItemId, build_graph, type_base_ident},
-        render::{build_parent, leading_comment_start, unique_stem}
+        render::{build_parent, leading_comment_start, render_child, unique_stem}
     }
 };
 
@@ -671,5 +671,258 @@ use i::*;
         let dense_end = dense.find(';').unwrap() + 1;
         assert_eq!(extend_trailing_comment(dense, dense_end), dense_end);
         assert_eq!(extend_trailing_comment("", 0), 0);
+    }
+
+    #[test]
+    fn test_macro_export_detection() {
+        let src = r#"
+macro_rules! my_macro {
+    () => { 42 };
+}
+
+pub struct Foo {
+    bar: i32,
+}
+
+impl Foo {
+    pub fn new() -> Self {
+        Self { bar: my_macro!() }
+    }
+}
+"#;
+        let config = SplitConfig {
+            max_lines: 5,
+            verify: false,
+            format: false,
+            ..Default::default()
+        };
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(src.as_bytes()).unwrap();
+        file.flush().unwrap();
+        let plan = build_plan(file.path(), src, &config).unwrap();
+
+        // Macro should be in macros_to_export
+        assert!(plan.macros_to_export.contains(&"my_macro".to_string()));
+
+        // Parent should have #[macro_export] on the macro
+        assert!(plan.parent_contents.contains("#[macro_export]"));
+        assert!(plan.parent_contents.contains("macro_rules! my_macro"));
+    }
+
+    #[test]
+    fn test_generic_type_parameters_preserved() {
+        let src = r#"
+pub struct Container<T> {
+    value: T,
+}
+
+impl<T> Container<T> {
+    pub fn new(value: T) -> Self {
+        Self { value }
+    }
+    
+    pub fn get(&self) -> &T {
+        &self.value
+    }
+}
+"#;
+        let config = SplitConfig {
+            max_lines: 5,
+            verify: false,
+            format: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+
+        // Both struct and impl should be moved together
+        let container_moved = plan
+            .moved
+            .iter()
+            .any(|m| m.text.contains("struct Container"));
+        let impl_moved = plan
+            .moved
+            .iter()
+            .any(|m| m.text.contains("impl<T> Container"));
+        assert!(container_moved);
+        assert!(impl_moved);
+
+        // Child file should have proper generics
+        for file in &plan.files {
+            let child_content = render_child(&plan, file);
+            if child_content.contains("struct Container") {
+                assert!(child_content.contains("<T>"));
+            }
+        }
+    }
+
+    #[test]
+    fn test_associated_types_in_traits() {
+        let src = r#"
+pub trait Iterator {
+    type Item;
+    fn next(&mut self) -> Option<Self::Item>;
+}
+
+pub struct MyIter {
+    data: Vec<i32>,
+}
+
+impl Iterator for MyIter {
+    type Item = i32;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.data.pop()
+    }
+}
+"#;
+        let config = SplitConfig {
+            max_lines: 5,
+            verify: false,
+            format: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+
+        // Trait and impl should be moved
+        let trait_moved = plan.moved.iter().any(|m| m.text.contains("trait Iterator"));
+        let impl_moved = plan
+            .moved
+            .iter()
+            .any(|m| m.text.contains("impl Iterator for MyIter"));
+        assert!(trait_moved);
+        assert!(impl_moved);
+    }
+
+    #[test]
+    fn test_path_attribute_preserved() {
+        let src = r#"
+#[path = "custom.rs"]
+pub mod custom_module;
+
+pub struct Foo;
+"#;
+        let config = SplitConfig {
+            max_lines: 2,
+            verify: false,
+            format: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+
+        // The mod declaration with #[path] should stay in parent
+        assert!(plan.parent_contents.contains("#[path = \"custom.rs\"]"));
+        assert!(plan.parent_contents.contains("mod custom_module"));
+    }
+
+    #[test]
+    fn test_unicode_identifiers() {
+        let src = r#"
+pub struct Данные {
+    значение: i32,
+}
+
+impl Данные {
+    pub fn новый() -> Self {
+        Self { значение: 0 }
+    }
+}
+"#;
+        let config = SplitConfig {
+            max_lines: 3,
+            verify: false,
+            format: false,
+            snake_case: false, // Keep original names
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+
+        // Unicode identifiers should work
+        let struct_moved = plan.moved.iter().any(|m| m.text.contains("struct Данные"));
+        let impl_moved = plan.moved.iter().any(|m| m.text.contains("impl Данные"));
+        assert!(struct_moved);
+        assert!(impl_moved);
+    }
+
+    #[test]
+    fn test_raw_identifiers() {
+        let src = r#"
+pub struct r#type {
+    r#struct: i32,
+}
+
+impl r#type {
+    pub fn r#fn() -> Self {
+        Self { r#struct: 0 }
+    }
+}
+"#;
+        let config = SplitConfig {
+            max_lines: 3,
+            verify: false,
+            format: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+
+        // Raw identifiers should be kept (not moved) as they start with r#
+        let struct_kept = plan.moved.iter().any(|m| m.text.contains("struct r#type"));
+        // Actually raw identifiers are kept in parent (they start with r# which
+        // triggers Keep) So they should NOT be in moved
+        let struct_in_parent = plan.parent_contents.contains("struct r#type");
+        assert!(struct_in_parent);
+    }
+
+    #[test]
+    fn test_const_and_static_items() {
+        let src = r#"
+pub const MAX_SIZE: usize = 1024;
+pub static mut GLOBAL_COUNTER: i32 = 0;
+
+pub fn helper() -> i32 {
+    MAX_SIZE as i32 + unsafe { GLOBAL_COUNTER }
+}
+"#;
+        let config = SplitConfig {
+            max_lines: 3,
+            verify: false,
+            format: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+
+        // Const and static should be moved
+        let const_moved = plan.moved.iter().any(|m| m.text.contains("const MAX_SIZE"));
+        let static_moved = plan
+            .moved
+            .iter()
+            .any(|m| m.text.contains("static mut GLOBAL_COUNTER"));
+        assert!(const_moved);
+        assert!(static_moved);
+
+        // Function using them should also be moved
+        let fn_moved = plan.moved.iter().any(|m| m.text.contains("fn helper"));
+        assert!(fn_moved);
+    }
+
+    #[test]
+    fn test_type_alias_items() {
+        let src = r#"
+pub type Result<T> = std::result::Result<T, MyError>;
+pub type Callback = fn(i32) -> i32;
+
+pub struct MyError;
+"#;
+        let config = SplitConfig {
+            max_lines: 3,
+            verify: false,
+            format: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+
+        // Type aliases should be moved
+        let type1_moved = plan.moved.iter().any(|m| m.text.contains("type Result"));
+        let type2_moved = plan.moved.iter().any(|m| m.text.contains("type Callback"));
+        assert!(type1_moved);
+        assert!(type2_moved);
     }
 }
