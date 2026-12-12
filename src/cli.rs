@@ -140,6 +140,26 @@ pub enum Command {
         #[arg(long)]
         max_impl_lines: Option<usize>,
 
+        /// Maximum lines per individual item in incremental splits
+        #[arg(long)]
+        max_item_lines: Option<usize>,
+
+        /// Minimum number of items in generated modules
+        #[arg(long)]
+        min_items_per_module: Option<usize>,
+
+        /// Module name template with {type} and {kind} placeholders
+        #[arg(long)]
+        module_name_template: Option<String>,
+
+        /// Regex patterns for items that must stay in one module
+        #[arg(long = "keep-together", value_name = "REGEX")]
+        keep_together: Vec<String>,
+
+        /// Regex patterns for items excluded from splitting
+        #[arg(long = "exclude-pattern", value_name = "REGEX")]
+        exclude_patterns: Vec<String>,
+
         /// Clustering strategy: one-per-file, type-centric, call-graph, hybrid
         #[arg(
             long,
@@ -185,6 +205,26 @@ pub enum Command {
         /// Maximum lines per impl block; defaults to config
         #[arg(long)]
         max_impl_lines: Option<usize>,
+
+        /// Maximum lines per individual item before considering a split
+        #[arg(long)]
+        max_item_lines: Option<usize>,
+
+        /// Minimum number of items in a generated module
+        #[arg(long)]
+        min_items_per_module: Option<usize>,
+
+        /// Module name template with {type}, {kind}, and {group} placeholders
+        #[arg(long)]
+        module_name_template: Option<String>,
+
+        /// Regular expression for items that must stay in one module
+        #[arg(long, value_name = "REGEX")]
+        keep_together: Vec<String>,
+
+        /// Regular expression for items excluded from splitting
+        #[arg(long = "exclude-pattern", value_name = "REGEX")]
+        exclude_patterns: Vec<String>,
 
         /// Clustering strategy: one-per-file, type-centric, call-graph, hybrid
         #[arg(
@@ -574,6 +614,16 @@ mod tests {
             "src",
             "--max-lines",
             "5",
+            "--max-item-lines",
+            "20",
+            "--min-items-per-module",
+            "2",
+            "--module-name-template",
+            "{type}_{kind}",
+            "--keep-together",
+            "Foo",
+            "--exclude-pattern",
+            "Bar",
             "--strategy",
             "one-per-file",
             "--verify=false",
@@ -583,6 +633,11 @@ mod tests {
             Command::Split {
                 path,
                 max_lines,
+                max_item_lines,
+                min_items_per_module,
+                module_name_template,
+                keep_together,
+                exclude_patterns,
                 strategy,
                 verify,
                 pure_lines,
@@ -590,6 +645,11 @@ mod tests {
             } => {
                 assert_eq!(path, "src");
                 assert_eq!(max_lines, Some(5));
+                assert_eq!(max_item_lines, Some(20));
+                assert_eq!(min_items_per_module, Some(2));
+                assert_eq!(module_name_template, Some("{type}_{kind}".to_string()));
+                assert_eq!(keep_together, vec!["Foo".to_string()]);
+                assert_eq!(exclude_patterns, vec!["Bar".to_string()]);
                 assert_eq!(strategy, Some("one-per-file".to_string()));
                 assert_eq!(verify, Some(false));
                 assert_eq!(pure_lines, Some(true));

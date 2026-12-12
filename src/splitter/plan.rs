@@ -6,27 +6,26 @@
 //! parent.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::read_dir,
-    path::{Path, PathBuf},
+    path::{Path, PathBuf}
 };
 
 use masterror::AppError;
+use regex::Regex;
 use syn::{Item, spanned::Spanned};
-use tracing::{Level, debug, info, instrument, span};
+use tracing::{Level, info, instrument, span};
 
 use crate::{
+    constants,
     error::ParseError,
     splitter::{
-        classify::{
-            ItemClass, ReExport, VisEdit, classify, extract_test_functions,
-            extract_tests_from_module, is_test_module, to_snake,
-        },
+        classify::{ItemClass, ReExport, VisEdit, classify, is_test_module, to_snake},
         cluster::{ClusterConfig, cluster_items},
         config::SplitConfig,
         graph::{ItemId, build_graph, type_base_ident},
-        render::{build_parent, leading_comment_start, render_child, unique_stem},
-    },
+        render::{build_parent, leading_comment_start, unique_stem}
+    }
 };
 
 /// How the file owns its submodules.
@@ -35,63 +34,123 @@ pub enum Layout {
     /// File is mod.rs, lib.rs, or main.rs - owns a directory.
     DirOwner,
     /// Regular file - creates adjacent directory.
-    Adjacent,
+    Adjacent
 }
 
 /// A moved item with all its metadata.
 #[derive(Debug, Clone)]
 pub struct MovedItem {
-    pub group: String,
+    pub group:           String,
     pub leading_comment: String,
-    pub text: String,
-    pub vis_edits: Vec<VisEdit>,
-    pub reexport: Option<ReExport>,
-    pub order: usize,
+    pub text:            String,
+    pub vis_edits:       Vec<VisEdit>,
+    pub reexport:        Option<ReExport>,
+    pub order:           usize
 }
 
 /// A child module file with its item indices.
 #[derive(Debug, Clone)]
 pub struct GroupFile {
-    pub stem: String,
-    pub item_indices: Vec<usize>,
+    pub stem:         String,
+    pub item_indices: Vec<usize>
 }
 
 /// Complete split plan.
 #[derive(Debug, Clone)]
 pub struct SplitPlan {
-    pub source_path: PathBuf,
-    pub layout: Layout,
-    pub out_dir: PathBuf,
-    pub parent_contents: String,
-    pub moved: Vec<MovedItem>,
-    pub files: Vec<GroupFile>,
+    pub source_path:      PathBuf,
+    pub layout:           Layout,
+    pub out_dir:          PathBuf,
+    /// Exact source text used to build the plan.
+    pub original_source:  String,
+    pub parent_contents:  String,
+    pub moved:            Vec<MovedItem>,
+    pub files:            Vec<GroupFile>,
     /// Names of macro_rules! definitions that are used by moved items
-    /// and need #[macro_export] added.
-    pub macros_to_export: Vec<String>,
-    /// Impl blocks that should be transformed into facades.
-    pub impl_facades: Vec<ImplFacadePlan>,
-}
-
-/// Plan for transforming an impl block into a facade.
-#[derive(Debug, Clone)]
-pub struct ImplFacadePlan {
-    /// Original span of the impl block
-    pub span: (usize, usize),
-    /// Self type name (e.g., "Foo")
-    pub self_type: String,
-    /// Whether this is a trait impl
-    pub is_trait_impl: bool,
-    /// Trait name if trait impl
-    pub trait_name: Option<String>,
-    /// Methods to re-export
-    pub methods: Vec<String>,
+    /// and need `#[macro_export]` added.
+    pub macros_to_export: Vec<String>
 }
 
 /// Determine how the file owns its submodules.
 fn layout_of(path: &Path) -> Layout {
     match path.file_name().and_then(|s| s.to_str()) {
         Some("mod.rs") | Some("lib.rs") | Some("main.rs") => Layout::DirOwner,
-        _ => Layout::Adjacent,
+        _ => Layout::Adjacent
+    }
+}
+
+fn compile_patterns(patterns: &[String]) -> Result<Vec<Regex>, AppError> {
+    patterns
+        .iter()
+        .map(|pattern| {
+            Regex::new(pattern).map_err(|error| {
+                AppError::validation(format!("invalid split pattern '{pattern}': {error}"))
+            })
+        })
+        .collect()
+}
+
+fn preserved_case_group(name: &str, item_type: crate::splitter::graph::ItemType) -> String {
+    match item_type {
+        crate::splitter::graph::ItemType::ImplInherent => {
+            name.strip_prefix("impl_").unwrap_or(name).to_string()
+        }
+        _ => name.to_string()
+    }
+}
+
+fn module_template_name(
+    template: &str,
+    item_name: &str,
+    item_type: crate::splitter::graph::ItemType,
+    snake_case: bool,
+    group: &str
+) -> String {
+    use crate::splitter::graph::ItemType;
+
+    let type_name = match item_type {
+        ItemType::ImplInherent => item_name.strip_prefix("impl_").unwrap_or(item_name),
+        ItemType::ImplTrait => item_name
+            .rsplit_once("_for_")
+            .map_or(item_name, |(_, name)| name),
+        _ => item_name
+    };
+    let type_name = if snake_case {
+        to_snake(type_name)
+    } else {
+        type_name.to_string()
+    };
+    let kind = match item_type {
+        ItemType::Struct | ItemType::Enum | ItemType::Union | ItemType::TypeAlias => "type",
+        ItemType::Trait => "trait",
+        ItemType::Const => "const",
+        ItemType::Static => "static",
+        ItemType::Function => "function",
+        ItemType::ImplInherent | ItemType::ImplTrait => "impl"
+    };
+    let rendered = template
+        .replace("{group}", group)
+        .replace("{type}", &type_name)
+        .replace("{kind}", kind);
+    let mut sanitized = String::with_capacity(rendered.len());
+    for character in rendered.chars() {
+        if character.is_alphanumeric() || character == '_' {
+            sanitized.push(character);
+        } else {
+            sanitized.push('_');
+        }
+    }
+    if sanitized
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_digit())
+    {
+        sanitized.insert(0, '_');
+    }
+    if sanitized.is_empty() {
+        "module".to_string()
+    } else {
+        sanitized
     }
 }
 
@@ -106,24 +165,33 @@ fn layout_of(path: &Path) -> Layout {
 /// - First, collect all raw items with their group assignments
 /// - We need to map items back to their classification For simplicity, we'll
 ///   re-iterate and match by order
-/// - Build a map from item name to group for test assignment
-/// - Handle test modules: extract tests and assign to appropriate groups
-/// - Try to find the group for the tested item
-/// - Add extracted test functions as RawItems
-/// - Find the test module item
-/// - Only add the specific test we're looking for
 /// - Assign final, de-duplicated stems per raw group
 /// - Materialise moved items with final stems
 /// - Group moved item indices by final stem
 /// - Rewrite the parent
 #[instrument(skip(src, config), fields(path = %path.display(), max_lines = config.max_lines))]
 pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitPlan, AppError> {
+    build_plan_internal(path, src, config, false)
+}
+
+/// Build a split plan with optional incremental item filtering.
+///
+/// `only_oversized_items` keeps items at or below `max_item_lines` in the
+/// parent instead of moving them into generated modules.
+pub(crate) fn build_plan_internal(
+    path: &Path,
+    src: &str,
+    config: &SplitConfig,
+    only_oversized_items: bool
+) -> Result<SplitPlan, AppError> {
     let _span = span!(Level::INFO, "build_plan", path = %path.display()).entered();
     info!("Parsing source file");
     let file = syn::parse_file(src).map_err(|e| {
         let parse_err: ParseError = ParseError::from(e);
         AppError::from(parse_err)
     })?;
+    let exclude_patterns = compile_patterns(&config.exclude_patterns)?;
+    let keep_together_patterns = compile_patterns(&config.keep_together)?;
     let layout = layout_of(path);
     let parent_dir = path
         .parent()
@@ -137,7 +205,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                 .ok_or_else(|| AppError::validation("source file has no stem".to_string()))?;
             parent_dir.join(stem)
         }
-        Layout::DirOwner => parent_dir.clone(),
+        Layout::DirOwner => parent_dir.clone()
     };
     let mut item_infos = Vec::new();
     let mut item_classes = Vec::new();
@@ -149,6 +217,13 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         item_infos.push((name, item_type, (start, end), line_count));
         let class = classify(item, src)?;
         item_classes.push(class);
+    }
+    if !config.snake_case {
+        for (class, info) in item_classes.iter_mut().zip(&item_infos) {
+            if let ItemClass::Move(move_info) = class {
+                move_info.group = preserved_case_group(&info.0, info.1);
+            }
+        }
     }
     let graph = build_graph(&file.items)?;
 
@@ -163,7 +238,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     }
     let mut macros_to_export = Vec::new();
     for (idx, class) in item_classes.iter().enumerate() {
-        if matches!(class, ItemClass::Move(_) | ItemClass::ImplFacade(_)) {
+        if matches!(class, ItemClass::Move(_)) {
             let from_id = ItemId(idx);
             for edge in graph.outgoing(from_id) {
                 if let Some(macro_name) = macro_names
@@ -185,15 +260,15 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     let mut files = Vec::new();
     let mut moved = Vec::new();
     let mut delete_ranges = Vec::new();
-    let mut impl_facades = Vec::new();
+    let mut test_spans: Vec<(usize, usize)> = Vec::new();
     struct RawItem {
-        group: String,
+        group:           String,
         leading_comment: String,
-        text: String,
-        vis_edits: Vec<VisEdit>,
-        reexport: Option<ReExport>,
-        order: usize,
-        _delete: (usize, usize),
+        text:            String,
+        vis_edits:       Vec<VisEdit>,
+        reexport:        Option<ReExport>,
+        order:           usize,
+        _delete:         (usize, usize)
     }
     let mut raws: Vec<RawItem> = Vec::new();
     let mut consumed_end = 0usize;
@@ -201,25 +276,6 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     for group in &groups {
         for item in &group.items {
             group_for_order.insert(item.id.0, group.name.clone());
-        }
-    }
-    let mut name_to_group: HashMap<String, String> = HashMap::new();
-    for group in &groups {
-        for item in &group.items {
-            name_to_group.insert(item.name.clone(), group.name.clone());
-        }
-    }
-    let mut test_items: Vec<(usize, String, String)> = Vec::new();
-    for (order, item) in file.items.iter().enumerate() {
-        if is_test_module(item) {
-            let tests = extract_tests_from_module(item);
-            for (test_name, tested_hint) in tests {
-                let group_name = name_to_group
-                    .get(&tested_hint)
-                    .cloned()
-                    .unwrap_or_else(|| "tests".to_string());
-                test_items.push((order, test_name, group_name));
-            }
         }
     }
     for (order, item) in file.items.iter().enumerate() {
@@ -231,12 +287,50 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         let class = &item_classes[order];
         match class {
             ItemClass::Move(info) => {
-                let group_name = group_for_order
+                let item_name = &item_infos[order].0;
+                if exclude_patterns
+                    .iter()
+                    .any(|pattern| pattern.is_match(item_name) || pattern.is_match(&info.group))
+                {
+                    continue;
+                }
+                let mut group_name = group_for_order
                     .get(&order)
                     .cloned()
                     .unwrap_or_else(|| info.group.clone());
-                let leading_comment = src[lead_start..start].to_string();
+                let keep_together = keep_together_patterns
+                    .iter()
+                    .any(|pattern| pattern.is_match(item_name));
+                if keep_together {
+                    group_name = "kept_together".to_string();
+                } else if config.module_name_template != constants::DEFAULT_MODULE_NAME_TEMPLATE {
+                    group_name = module_template_name(
+                        &config.module_name_template,
+                        item_name,
+                        item_infos[order].1,
+                        config.snake_case,
+                        &group_name
+                    );
+                } else if !config.snake_case {
+                    group_name = item_name.clone();
+                }
+                let leading_comment = if config.preserve_comments {
+                    src[lead_start..start].to_string()
+                } else {
+                    String::new()
+                };
                 let text = src[start..end_ext].to_string();
+                let is_impl = matches!(
+                    item_infos[order].1,
+                    crate::splitter::graph::ItemType::ImplInherent
+                        | crate::splitter::graph::ItemType::ImplTrait
+                );
+                if is_impl && text.lines().count() <= config.max_impl_lines {
+                    continue;
+                }
+                if only_oversized_items && text.lines().count() <= config.max_item_lines {
+                    continue;
+                }
                 let vis_edits = info
                     .vis_edits_abs
                     .iter()
@@ -250,91 +344,35 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
                     vis_edits,
                     reexport,
                     order,
-                    _delete: (lead_start, end_ext),
+                    _delete: (lead_start, end_ext)
                 });
                 delete_ranges.push((lead_start, end_ext));
             }
-            ItemClass::ImplFacade(facade_info) => {
-                // For impl facade, we keep the impl block in parent (as facade)
-                // and create separate moved items for each method
-
-                // The impl block itself stays in parent - we don't delete it
-                // But we need to transform it into a facade
-
-                // Create moved items for each method (for child modules)
-                // But DON'T add to delete_ranges - the facade replacement will
-                // handle the entire impl block
-                for (method_name, method_span, method_pure_lines) in &facade_info.methods {
-                    let method_start = method_span.0;
-                    let method_end = method_span.1;
-                    let method_lead_start = leading_comment_start(src, consumed_end, method_start);
-                    let method_end_ext = extend_trailing_comment(src, method_end);
-
-                    let leading_comment = src[method_lead_start..method_start].to_string();
-                    let text = src[method_start..method_end_ext].to_string();
-
-                    // Create a synthetic MoveInfo for this method
-                    let group = format!("{}_{}", facade_info.self_type, to_snake(method_name));
-                    let reexport = Some(crate::splitter::classify::ReExport {
-                        vis: "pub".to_string(),
-                        name: method_name.clone(),
-                        cfg_attrs: Vec::new(),
-                    });
-
-                    raws.push(RawItem {
-                        group,
-                        leading_comment,
-                        text,
-                        vis_edits: Vec::new(),
-                        reexport,
-                        order,
-                        // Don't delete individual methods - facade replacement
-                        // handles the whole impl block
-                        _delete: (0, 0),
-                    });
-                    // NOTE: Don't add to delete_ranges - facade replacement
-                    // handles the whole impl block
-                }
-
-                // The impl block itself stays in parent - mark it for facade
-                // transformation We'll handle the facade generation in
-                // render.rs For now, don't delete the impl block
-
-                // Collect facade info for render.rs
-                let facade_plan = ImplFacadePlan {
-                    span: facade_info.span,
-                    self_type: facade_info.self_type.clone(),
-                    is_trait_impl: facade_info.is_trait_impl,
-                    trait_name: facade_info.trait_name.clone(),
-                    methods: facade_info
-                        .methods
-                        .iter()
-                        .map(|(name, _, _)| name.clone())
-                        .collect(),
-                };
-                impl_facades.push(facade_plan);
-            }
             ItemClass::Keep => {
-                // Keep items stay in parent, nothing to do
+                if is_test_module(item) {
+                    test_spans.push((start, end));
+                }
             }
         }
     }
-    for (mod_order, test_name, group_name) in &test_items {
-        if let Some(test_mod_item) = file.items.get(*mod_order) {
-            let tests = extract_test_functions(test_mod_item, src);
-            for (t_name, t_src, _tested_hint) in tests {
-                if t_name == *test_name {
-                    let leading_comment = String::new();
-                    let vis_edits: Vec<VisEdit> = Vec::new();
-                    raws.push(RawItem {
-                        group: group_name.clone(),
-                        leading_comment,
-                        text: t_src,
-                        vis_edits,
-                        reexport: None,
-                        order: *mod_order,
-                        _delete: (0, 0), // Don't delete from parent - the whole mod is deleted
-                    });
+    if config.min_items_per_module > 1
+        && config.strategy() != crate::splitter::cluster::Strategy::OnePerFile
+    {
+        let mut item_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for raw in &raws {
+            *item_counts.entry(raw.group.clone()).or_default() += 1;
+        }
+        let small_groups: BTreeSet<String> = item_counts
+            .iter()
+            .filter(|(group, count)| {
+                **count < config.min_items_per_module && group.as_str() != "kept_together"
+            })
+            .map(|(group, _)| group.clone())
+            .collect();
+        if small_groups.len() > 1 {
+            for raw in &mut raws {
+                if small_groups.contains(&raw.group) {
+                    raw.group = "small_items".to_string();
                 }
             }
         }
@@ -359,7 +397,7 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
             text: r.text.clone(),
             vis_edits: r.vis_edits.clone(),
             reexport: r.reexport.clone(),
-            order: r.order,
+            order: r.order
         });
     }
     let mut files_map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -368,7 +406,10 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
     }
     for (stem, mut item_indices) in files_map {
         item_indices.sort_by_key(|&i| moved[i].order);
-        files.push(GroupFile { stem, item_indices });
+        files.push(GroupFile {
+            stem,
+            item_indices
+        });
     }
     let parent_contents = build_parent(
         src,
@@ -376,17 +417,17 @@ pub fn build_plan(path: &Path, src: &str, config: &SplitConfig) -> Result<SplitP
         &files,
         &moved,
         &macros_to_export,
-        &impl_facades,
+        &test_spans
     );
     Ok(SplitPlan {
         source_path: path.to_path_buf(),
         layout,
         out_dir,
+        original_source: src.to_string(),
         parent_contents,
         moved,
         files,
-        macros_to_export,
-        impl_facades,
+        macros_to_export
     })
 }
 
@@ -418,11 +459,11 @@ fn item_info(item: &syn::Item) -> (String, crate::splitter::graph::ItemType) {
                 let self_name = type_base_ident(&it.self_ty).unwrap_or_else(|| "impl".to_string());
                 (
                     format!("impl_{}_for_{}", trait_name, self_name),
-                    ItemType::ImplTrait,
+                    ItemType::ImplTrait
                 )
             }
         }
-        _ => ("unknown".to_string(), ItemType::Function),
+        _ => ("unknown".to_string(), ItemType::Function)
     }
 }
 
@@ -431,7 +472,7 @@ fn reserved_names(
     path: &Path,
     out_dir: &Path,
     layout: Layout,
-    file: &syn::File,
+    file: &syn::File
 ) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for item in &file.items {
@@ -498,26 +539,24 @@ fn extend_trailing_comment(src: &str, end: usize) -> usize {
                 e += 1;
                 break;
             }
-            _ => break,
+            _ => break
         }
     }
     e
 }
-
-use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests {
     use std::{
         fs::{create_dir_all, write},
         io::Write,
-        path::PathBuf,
+        path::PathBuf
     };
 
     use tempfile::{NamedTempFile, TempDir};
 
     use super::*;
-    use crate::splitter::{config::SplitConfig, graph::ItemType};
+    use crate::splitter::{config::SplitConfig, graph::ItemType, render::render_child};
 
     /// Build a plan for `src` stored at `path` with the default configuration.
     fn plan_for(path: &Path, src: &str) -> SplitPlan {
@@ -623,7 +662,7 @@ impl Foo {
     }
 
     #[test]
-    fn test_build_plan_moves_test_functions_out_of_test_module() {
+    fn test_build_plan_keeps_test_module_in_parent() {
         let src = r#"
 pub struct foo {
     bar: i32,
@@ -643,24 +682,180 @@ mod checks {
 }
 "#;
         let plan = plan_for(Path::new("src/sample.rs"), src);
-        let foo_test = plan
-            .moved
-            .iter()
-            .find(|item| item.text.contains("fn test_foo"))
-            .unwrap();
-        assert_eq!(foo_test.group, "foo");
-        let unknown = plan
-            .moved
-            .iter()
-            .find(|item| item.text.contains("fn test_unknown_item"))
-            .unwrap();
-        assert_eq!(unknown.group, "tests");
+        assert_eq!(plan.moved.len(), 1);
+        assert!(plan.moved[0].text.contains("struct foo"));
+        assert!(plan.parent_contents.contains("#[cfg(test)]"));
+        assert!(plan.parent_contents.contains("mod checks"));
+        assert!(plan.parent_contents.contains("fn test_foo"));
+        assert!(plan.parent_contents.contains("fn test_unknown_item"));
+    }
+
+    #[test]
+    fn test_build_plan_merges_small_modules() {
+        let src = "pub struct Foo;\npub struct Bar;\n";
+        let config = SplitConfig {
+            min_items_per_module: 2,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].item_indices.len(), 2);
+    }
+
+    #[test]
+    fn test_build_plan_honors_module_name_template() {
+        let src = "pub struct Foo;\npub fn helper() {}\n";
+        let config = SplitConfig {
+            module_name_template: "{type}_{kind}".to_string(),
+            min_items_per_module: 1,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        let stems: BTreeSet<&str> = plan.files.iter().map(|file| file.stem.as_str()).collect();
+        assert_eq!(stems, BTreeSet::from(["foo_type", "helper_function"]));
+    }
+
+    #[test]
+    fn test_build_plan_applies_template_before_case_preservation() {
+        let src = "pub struct HTTPClient;\n";
+        let config = SplitConfig {
+            module_name_template: "{type}_{kind}".to_string(),
+            snake_case: false,
+            min_items_per_module: 1,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert_eq!(plan.files[0].stem, "HTTPClient_type");
+    }
+
+    #[test]
+    fn test_build_plan_can_preserve_item_name_case() {
+        let src = "pub struct HTTPClient;\n";
+        let config = SplitConfig {
+            snake_case: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert_eq!(plan.files[0].stem, "HTTPClient");
+    }
+
+    #[test]
+    fn test_build_plan_can_drop_leading_comments() {
+        let src = "/// Item docs.\npub struct Foo;\n";
+        let config = SplitConfig {
+            preserve_comments: false,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert!(plan.moved[0].leading_comment.is_empty());
+        assert!(!plan.parent_contents.contains("Item docs"));
+    }
+
+    #[test]
+    fn test_build_plan_leaves_inner_doc_header_in_parent() {
+        let src = "//! Crate docs.\n//!\n//! More.\npub struct Foo;\n\npub struct Bar;\n";
+        let config = SplitConfig {
+            max_lines: 1,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/lib.rs"), src, &config).unwrap();
+        assert!(plan.parent_contents.starts_with("//! Crate docs."));
         assert!(
-            !plan
-                .moved
+            plan.files
                 .iter()
-                .any(|item| item.text.contains("mod checks"))
+                .all(|file| !render_child(&plan, file).contains("//!")),
+            "a child module must not inherit the parent's inner doc header"
         );
+    }
+
+    #[test]
+    fn test_build_plan_honors_max_impl_lines() {
+        let src = r#"pub struct Foo;
+
+impl Foo {
+    pub fn value(&self) -> i32 {
+        42
+    }
+}
+"#;
+        let config = SplitConfig {
+            max_impl_lines: 5,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert!(!plan.moved.iter().any(|item| item.text.contains("impl Foo")));
+        assert!(plan.parent_contents.contains("impl Foo"));
+
+        let config = SplitConfig {
+            max_impl_lines: 1,
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert!(plan.moved.iter().any(|item| item.text.contains("impl Foo")));
+    }
+
+    #[test]
+    fn test_build_plan_honors_exclude_patterns() {
+        let src = "pub struct Foo;\npub struct Bar;\n";
+        let config = SplitConfig {
+            exclude_patterns: vec!["Foo".to_string()],
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert_eq!(plan.moved.len(), 1);
+        assert!(plan.moved[0].text.contains("struct Bar"));
+        assert!(plan.parent_contents.contains("struct Foo"));
+    }
+
+    #[test]
+    fn test_build_plan_honors_keep_together_patterns() {
+        let src = "pub struct Foo;\npub struct Bar;\n";
+        let config = SplitConfig {
+            keep_together: vec!["Foo".to_string(), "Bar".to_string()],
+            ..Default::default()
+        };
+        let plan = build_plan(Path::new("src/sample.rs"), src, &config).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].item_indices.len(), 2);
+    }
+
+    #[test]
+    fn test_build_plan_rejects_invalid_patterns() {
+        let config = SplitConfig {
+            exclude_patterns: vec!["[".to_string()],
+            ..Default::default()
+        };
+        let error =
+            build_plan(Path::new("src/sample.rs"), "pub struct Foo;\n", &config).unwrap_err();
+        assert!(error.to_string().contains("invalid split pattern"));
+    }
+
+    #[test]
+    fn test_build_plan_does_not_duplicate_generated_marker() {
+        let src = "pub struct Foo { bar: i32 }\n";
+        let first = plan_for(Path::new("src/sample.rs"), src);
+        let second = plan_for(Path::new("src/sample.rs"), &first.parent_contents);
+        assert_eq!(
+            second
+                .parent_contents
+                .matches("// === cargo-quality: generated submodules ===")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_build_plan_rewrites_relative_paths_for_child_module() {
+        let src = r#"
+fn helper() {
+    use super::Thing;
+    let _ = self::constant;
+}
+"#;
+        let plan = plan_for(Path::new("src/sample.rs"), src);
+        let child = render_child(&plan, &plan.files[0]);
+        assert!(child.contains("use super::super::Thing;"), "{child}");
+        assert!(child.contains("let _ = super::constant;"), "{child}");
     }
 
     #[test]
@@ -708,7 +903,7 @@ use i::*;
             Path::new("src/mod.rs"),
             Path::new("src"),
             Layout::DirOwner,
-            &file,
+            &file
         );
         assert!(reserved.contains("inner"));
         assert!(reserved.contains("b"));
@@ -730,7 +925,7 @@ use i::*;
             Path::new("src/sample.rs"),
             dir.path(),
             Layout::Adjacent,
-            &file,
+            &file
         );
         assert!(reserved.contains("existing"));
         assert!(!reserved.contains("notes"));
@@ -784,6 +979,7 @@ impl Foo {
 "#;
         let config = SplitConfig {
             max_lines: 5,
+            max_impl_lines: 0,
             verify: false,
             format: false,
             ..Default::default()
@@ -820,6 +1016,7 @@ impl<T> Container<T> {
 "#;
         let config = SplitConfig {
             max_lines: 5,
+            max_impl_lines: 0,
             verify: false,
             format: false,
             ..Default::default()
@@ -831,9 +1028,12 @@ impl<T> Container<T> {
             .moved
             .iter()
             .any(|m| m.text.contains("struct Container"));
-        let impl_facade = plan.impl_facades.iter().any(|f| f.self_type == "Container");
+        let impl_moved = plan
+            .moved
+            .iter()
+            .any(|m| m.text.contains("impl<T> Container<T>"));
         assert!(container_moved);
-        assert!(impl_facade);
+        assert!(impl_moved);
 
         // Child file should have proper generics
         for file in &plan.files {
@@ -865,6 +1065,7 @@ impl Iterator for MyIter {
 "#;
         let config = SplitConfig {
             max_lines: 5,
+            max_impl_lines: 0,
             verify: false,
             format: false,
             ..Default::default()
@@ -873,12 +1074,12 @@ impl Iterator for MyIter {
 
         // Trait should be moved, impl should be facade
         let trait_moved = plan.moved.iter().any(|m| m.text.contains("trait Iterator"));
-        let impl_facade = plan
-            .impl_facades
+        let impl_moved = plan
+            .moved
             .iter()
-            .any(|f| f.self_type == "MyIter" && f.trait_name.as_deref() == Some("Iterator"));
+            .any(|m| m.text.contains("impl Iterator for MyIter"));
         assert!(trait_moved);
-        assert!(impl_facade);
+        assert!(impl_moved);
     }
 
     #[test]
@@ -917,6 +1118,7 @@ impl Данные {
 "#;
         let config = SplitConfig {
             max_lines: 3,
+            max_impl_lines: 0,
             verify: false,
             format: false,
             snake_case: false, // Keep original names
@@ -926,9 +1128,9 @@ impl Данные {
 
         // Unicode identifiers should work
         let struct_moved = plan.moved.iter().any(|m| m.text.contains("struct Данные"));
-        let impl_facade = plan.impl_facades.iter().any(|f| f.self_type == "Данные");
+        let impl_moved = plan.moved.iter().any(|m| m.text.contains("impl Данные"));
         assert!(struct_moved);
-        assert!(impl_facade);
+        assert!(impl_moved);
     }
 
     #[test]
@@ -954,9 +1156,8 @@ impl r#type {
 
         // Raw identifiers should be kept (not moved) as they start with r#
         let struct_kept = plan.moved.iter().any(|m| m.text.contains("struct r#type"));
-        // Actually raw identifiers are kept in parent (they start with r# which
-        // triggers Keep) So they should NOT be in moved
         let struct_in_parent = plan.parent_contents.contains("struct r#type");
+        assert!(!struct_kept);
         assert!(struct_in_parent);
     }
 

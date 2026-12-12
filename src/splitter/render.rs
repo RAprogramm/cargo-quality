@@ -41,7 +41,110 @@ fn apply_vis_edits(text: &str, edits: &[crate::splitter::classify::VisEdit]) -> 
     out
 }
 
+pub(crate) const GENERATED_SUBMODULES_MARKER: &str =
+    "// === cargo-quality: generated submodules ===";
+
+/// Where a moved private item is still referenced from once the split lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReExportNeed {
+    /// Nothing refers to it: a parent import would be dead.
+    Dead,
+    /// Only the parent's `#[cfg(test)]` items refer to it.
+    TestOnly,
+    /// The parent body or a child in another file refers to it.
+    Needed
+}
+
+/// Whether `name` occurs at `start` in `body` as a standalone identifier.
+///
+/// Two shapes look like a mention but are not a use of the name: `.name`
+/// (field or method access) and `name:` (struct literal key or field
+/// declaration), so both are rejected.
+fn is_standalone_mention(body: &str, start: usize, len: usize) -> bool {
+    let is_ident_char = |c: char| c.is_alphanumeric() || c == '_';
+    let before = body[..start].chars().next_back();
+    let after = body[start + len..].chars().next();
+    if before.is_some_and(is_ident_char) || after.is_some_and(is_ident_char) {
+        return false;
+    }
+    if before == Some('.') {
+        return false;
+    }
+    if after == Some(':') && !body[start + len..].starts_with("::") {
+        return false;
+    }
+    true
+}
+
+/// Whether `name` occurs in `body` as a standalone identifier.
+fn body_mentions(body: &str, name: &str) -> bool {
+    !name.is_empty()
+        && body
+            .match_indices(name)
+            .any(|(start, _)| is_standalone_mention(body, start, name.len()))
+}
+
+/// Map each moved item index to the index of the child file that owns it.
+fn owner_index(files: &[GroupFile], moved_len: usize) -> Vec<usize> {
+    let mut owner = vec![usize::MAX; moved_len];
+    for (file_idx, file) in files.iter().enumerate() {
+        for &idx in &file.item_indices {
+            if let Some(slot) = owner.get_mut(idx) {
+                *slot = file_idx;
+            }
+        }
+    }
+    owner
+}
+
+/// Decide whether the parent must keep a re-export for a moved private item.
+///
+/// Mentions inside a moved span are skipped: a child sees the item directly
+/// when they share a file, and a child in another file reaches it through the
+/// parent, which the sibling scan below covers. Mentions inside the parent's
+/// `#[cfg(test)]` items keep the import, but only for test builds.
+fn reexport_need(
+    src: &str,
+    moved_spans: &[(usize, usize)],
+    test_spans: &[(usize, usize)],
+    moved: &[MovedItem],
+    owner: &[usize],
+    idx: usize,
+    name: &str
+) -> ReExportNeed {
+    let inside = |spans: &[(usize, usize)], at: usize| {
+        spans.iter().any(|&(start, end)| at >= start && at < end)
+    };
+    let mut needed = false;
+    let mut test_only = false;
+    for (start, _) in src.match_indices(name) {
+        if !is_standalone_mention(src, start, name.len()) || inside(moved_spans, start) {
+            continue;
+        }
+        if inside(test_spans, start) {
+            test_only = true;
+        } else {
+            needed = true;
+        }
+    }
+    if !needed {
+        needed = moved.iter().enumerate().any(|(i, item)| {
+            owner.get(i).copied() != owner.get(idx).copied() && body_mentions(&item.text, name)
+        });
+    }
+    if needed {
+        ReExportNeed::Needed
+    } else if test_only {
+        ReExportNeed::TestOnly
+    } else {
+        ReExportNeed::Dead
+    }
+}
+
 /// Build the rewritten parent module content.
+///
+/// `test_spans` are byte ranges of the `#[cfg(test)]` items that stay in the
+/// parent, in original-source coordinates.
 ///
 /// # Notes
 ///
@@ -49,42 +152,33 @@ fn apply_vis_edits(text: &str, edits: &[crate::splitter::classify::VisEdit]) -> 
 /// - Also swallow a single trailing newline left behind by the deletion.
 /// - Collapse 3+ consecutive blank lines that deletions may leave behind.
 /// - Module declarations, sorted for determinism.
-/// - Re-exports, grouped per file in original item order.
-/// - Add #[macro_export] to macros used by moved items.
-/// - Transform impl facade blocks to contain pub use statements.
+/// - Re-exports, grouped per file in original item order. A private item
+///   nothing refers to any more gets no re-export line, and one only the test
+///   module refers to is re-exported under `#[cfg(test)]`, so the parent stays
+///   free of dead `use` lines.
+/// - Add `#[macro_export]` to macros used by moved items.
+/// - Preserve an existing generated-submodules marker instead of duplicating
+///   it.
 pub fn build_parent(
     src: &str,
     delete_ranges: &mut [(usize, usize)],
     files: &[GroupFile],
     moved: &[MovedItem],
     macros_to_export: &[String],
-    impl_facades: &[crate::splitter::plan::ImplFacadePlan],
+    test_spans: &[(usize, usize)]
 ) -> String {
-    // Collect all changes: deletions + facade replacements
     let mut changes = Vec::new();
 
-    // Add deletions
     for &(s, e) in delete_ranges.iter() {
         let mut e2 = e;
         if e2 < src.len() && src[e2..].starts_with('\n') {
             e2 += 1;
         }
-        changes.push((s, e2, String::new())); // empty = delete
+        changes.push((s, e2, String::new()));
     }
 
-    // Add facade replacements (replace entire impl block with facade version)
-    for facade in impl_facades {
-        let (start, end) = facade.span;
-        if start < src.len() && end <= src.len() && start < end {
-            let facade_source = generate_facade_impl_source(facade);
-            changes.push((start, end, facade_source));
-        }
-    }
-
-    // Sort all changes by start position (descending) for safe replacement
     changes.sort_by(|a, b| b.0.cmp(&a.0));
 
-    // Apply all changes
     let mut body = src.to_string();
     for (s, e, replacement) in changes {
         if e <= body.len() && s <= e {
@@ -94,22 +188,50 @@ pub fn build_parent(
 
     let body = collapse_blank_lines(&body);
     let body = add_macro_export_attrs(&body, macros_to_export);
+    let has_marker = body.contains(GENERATED_SUBMODULES_MARKER);
 
     let mut out = body.trim_end().to_string();
     out.push('\n');
-    out.push('\n');
-    out.push_str("// === cargo-quality: generated submodules ===\n");
+    if !has_marker {
+        out.push('\n');
+        out.push_str(GENERATED_SUBMODULES_MARKER);
+        out.push('\n');
+    } else {
+        out.push('\n');
+    }
     let mut stems: Vec<&str> = files.iter().map(|f| f.stem.as_str()).collect();
     stems.sort_unstable();
     for stem in &stems {
         out.push_str(&format!("mod {stem};\n"));
     }
+    let owner = owner_index(files, moved.len());
     let mut any_reexport = false;
     let mut reexport_block = String::new();
     for file in files {
         for &idx in &file.item_indices {
             if let Some(re) = &moved[idx].reexport {
-                reexport_block.push_str(&reexport_line(&file.stem, re));
+                let line = if re.vis.is_empty() {
+                    match reexport_need(
+                        src,
+                        delete_ranges,
+                        test_spans,
+                        moved,
+                        &owner,
+                        idx,
+                        &re.name
+                    ) {
+                        ReExportNeed::Dead => continue,
+                        ReExportNeed::Needed => reexport_line(&file.stem, re),
+                        ReExportNeed::TestOnly => {
+                            let mut gated = re.clone();
+                            gated.cfg_attrs.push("#[cfg(test)]".to_owned());
+                            reexport_line(&file.stem, &gated)
+                        }
+                    }
+                } else {
+                    reexport_line(&file.stem, re)
+                };
+                reexport_block.push_str(&line);
                 reexport_block.push('\n');
                 any_reexport = true;
             }
@@ -162,33 +284,6 @@ fn add_macro_export_attrs(src: &str, macros_to_export: &[String]) -> String {
     out
 }
 
-/// Generate the facade impl block source code.
-fn generate_facade_impl_source(facade: &crate::splitter::plan::ImplFacadePlan) -> String {
-    let methods = &facade.methods;
-
-    let mut items = Vec::new();
-
-    for method in methods {
-        // For both trait and inherent impls, generate:
-        // 1. pub use statement to re-export from child module
-        // 2. Method signature that calls the child module function
-        items.push(format!(
-            "    pub use super::{}::{};\n    fn {}();",
-            method, method, method
-        ));
-    }
-
-    let items_str = items.join("\n");
-
-    let header = if let Some(trait_name) = &facade.trait_name {
-        format!("impl {} for {}", trait_name, facade.self_type)
-    } else {
-        format!("impl {}", facade.self_type)
-    };
-
-    format!("{} {{\n{}\n}}", header, items_str)
-}
-
 /// Render the visibility + cfg prefix for a re-export line.
 fn reexport_line(stem: &str, re: &crate::splitter::classify::ReExport) -> String {
     let mut prefix = String::new();
@@ -227,6 +322,9 @@ pub fn collapse_blank_lines(s: &str) -> String {
 /// # Notes
 ///
 /// - Check if the line before is a comment
+/// - Inner lines (`//!` module docs, `#![...]` inner attributes) belong to the
+///   enclosing module, so the walk stops there instead of dragging a file
+///   header into a child module, where it would no longer compile.
 pub fn leading_comment_start(src: &str, from: usize, item_start: usize) -> usize {
     let mut pos = item_start;
     while pos > from {
@@ -239,7 +337,10 @@ pub fn leading_comment_start(src: &str, from: usize, item_start: usize) -> usize
                 let line_start = find_line_start(src, prev);
                 let line = &src[line_start..prev];
                 let trimmed = line.trim_start();
-                if trimmed.starts_with("//") || trimmed.starts_with("#!") {
+                if trimmed.starts_with("//!") || trimmed.starts_with("#!") {
+                    break;
+                }
+                if trimmed.starts_with("//") {
                     pos = line_start;
                     continue;
                 }
@@ -248,7 +349,7 @@ pub fn leading_comment_start(src: &str, from: usize, item_start: usize) -> usize
             b' ' | b'\t' | b'\r' => {
                 pos = prev;
             }
-            _ => break,
+            _ => break
         }
     }
     pos
@@ -306,7 +407,7 @@ pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfi
         "original",
         &original_parent,
         "split",
-        new_parent,
+        new_parent
     ));
 
     // Diff for each child file (new files)
@@ -318,7 +419,7 @@ pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfi
             "/dev/null",
             "",
             "new",
-            &new_child,
+            &new_child
         ));
     }
 
@@ -367,7 +468,7 @@ mod tests {
     use super::*;
     use crate::splitter::{
         classify::ReExport,
-        plan::{GroupFile, MovedItem, SplitPlan},
+        plan::{GroupFile, MovedItem, SplitPlan}
     };
 
     #[test]
@@ -378,17 +479,140 @@ mod tests {
     }
 
     #[test]
+    fn test_body_mentions_respects_word_boundaries() {
+        assert!(body_mentions("let x = helper();", "helper"));
+        assert!(body_mentions("helper(1)", "helper"));
+        assert!(body_mentions("    helper", "helper"));
+        assert!(!body_mentions("let y = helper_extra();", "helper"));
+        assert!(!body_mentions("myhelper(1)", "helper"));
+        assert!(!body_mentions("", "helper"));
+        assert!(!body_mentions("it.fields.named", "named"));
+        assert!(!body_mentions("value.helper();", "helper"));
+        assert!(!body_mentions("pub cfg_attrs: Vec<String>", "cfg_attrs"));
+        assert!(!body_mentions("Foo { named: 1 }", "named"));
+        assert!(body_mentions("named::foo()", "named"));
+        assert!(body_mentions("let v = cfg_attrs(attrs);", "cfg_attrs"));
+    }
+
+    #[test]
+    fn test_build_parent_drops_reexport_the_parent_no_longer_needs() {
+        let src = "pub struct Keep {\n    pub n: i32,\n}\n\nfn used_by_parent() -> i32 {\n    1\n}\n\nfn orphan() -> i32 {\n    2\n}\n\npub fn public() -> i32 {\n    used_by_parent()\n}\n";
+        let span_of = |name: &str| -> (usize, usize) {
+            let start = src.find(&format!("fn {name}")).unwrap();
+            let close = src[start..].find("\n}\n").unwrap() + start;
+            (start, close + 3)
+        };
+        let mut ranges = [span_of("used_by_parent"), span_of("orphan")];
+        let moved = vec![
+            MovedItem {
+                group:           "helpers".into(),
+                leading_comment: String::new(),
+                text:            "pub(crate) fn used_by_parent() -> i32 { 1 }".into(),
+                vis_edits:       vec![],
+                reexport:        Some(ReExport {
+                    vis:       String::new(),
+                    name:      "used_by_parent".into(),
+                    cfg_attrs: vec![]
+                }),
+                order:           0
+            },
+            MovedItem {
+                group:           "helpers".into(),
+                leading_comment: String::new(),
+                text:            "pub(crate) fn orphan() -> i32 { 2 }".into(),
+                vis_edits:       vec![],
+                reexport:        Some(ReExport {
+                    vis:       String::new(),
+                    name:      "orphan".into(),
+                    cfg_attrs: vec![]
+                }),
+                order:           1
+            },
+            MovedItem {
+                group:           "helpers".into(),
+                leading_comment: String::new(),
+                text:            "pub(crate) fn sibling_only() -> i32 { 3 }".into(),
+                vis_edits:       vec![],
+                reexport:        Some(ReExport {
+                    vis:       String::new(),
+                    name:      "sibling_only".into(),
+                    cfg_attrs: vec![]
+                }),
+                order:           2
+            },
+            MovedItem {
+                group:           "other".into(),
+                leading_comment: String::new(),
+                text:            "pub(crate) fn caller() -> i32 {\n    sibling_only()\n}".into(),
+                vis_edits:       vec![],
+                reexport:        Some(ReExport {
+                    vis:       String::new(),
+                    name:      "caller".into(),
+                    cfg_attrs: vec![]
+                }),
+                order:           3
+            },
+        ];
+        let files = vec![
+            GroupFile {
+                stem:         "helpers".into(),
+                item_indices: vec![0, 1, 2]
+            },
+            GroupFile {
+                stem:         "other".into(),
+                item_indices: vec![3]
+            },
+        ];
+        let out = build_parent(src, &mut ranges, &files, &moved, &[], &[]);
+        assert!(out.contains("mod helpers;"));
+        assert!(out.contains("mod other;"));
+        assert!(out.contains("use helpers::used_by_parent;"));
+        assert!(out.contains("use helpers::sibling_only;"));
+        assert!(!out.contains("use other::caller;"));
+        assert!(!out.contains("orphan"));
+        assert!(out.contains("pub fn public()"));
+    }
+
+    #[test]
+    fn test_build_parent_gates_test_only_reexport() {
+        let src = "pub struct Keep {\n    pub n: i32,\n}\n\nfn test_only_helper() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn helper_works() {\n        assert_eq!(test_only_helper(), 1);\n    }\n}\n";
+        let start = src.find("fn test_only_helper").unwrap();
+        let close = src[start..].find("\n}\n").unwrap() + start;
+        let mut ranges = [(start, close + 3)];
+        let test_start = src.find("#[cfg(test)]").unwrap();
+        let test_spans = [(test_start, src.len())];
+        let moved = vec![MovedItem {
+            group:           "helpers".into(),
+            leading_comment: String::new(),
+            text:            "pub(crate) fn test_only_helper() -> i32 { 1 }".into(),
+            vis_edits:       vec![],
+            reexport:        Some(ReExport {
+                vis:       String::new(),
+                name:      "test_only_helper".into(),
+                cfg_attrs: vec![]
+            }),
+            order:           0
+        }];
+        let files = vec![GroupFile {
+            stem:         "helpers".into(),
+            item_indices: vec![0]
+        }];
+        let out = build_parent(src, &mut ranges, &files, &moved, &[], &test_spans);
+        assert!(out.contains("#[cfg(test)] use helpers::test_only_helper;"));
+    }
+
+    #[test]
     fn test_reexport_line() {
         let re = ReExport {
-            vis: "pub".into(),
-            name: "Foo".into(),
-            cfg_attrs: vec![],
+            vis:       "pub".into(),
+            name:      "Foo".into(),
+            cfg_attrs: vec![]
         };
         assert_eq!(reexport_line("foo", &re), "pub use foo::Foo;");
         let re = ReExport {
-            vis: "".into(),
-            name: "Bar".into(),
-            cfg_attrs: vec!["#[cfg(test)]".into()],
+            vis:       "".into(),
+            name:      "Bar".into(),
+            cfg_attrs: vec!["#[cfg(test)]".into()]
         };
         assert_eq!(reexport_line("bar", &re), "#[cfg(test)] use bar::Bar;");
     }
@@ -396,28 +620,28 @@ mod tests {
     #[test]
     fn test_render_child() {
         let plan = SplitPlan {
-            source_path: PathBuf::from("src/foo.rs"),
-            layout: crate::splitter::plan::Layout::Adjacent,
-            out_dir: PathBuf::from("src/foo"),
-            parent_contents: String::new(),
-            moved: vec![MovedItem {
-                group: "foo".into(),
+            source_path:      PathBuf::from("src/foo.rs"),
+            layout:           crate::splitter::plan::Layout::Adjacent,
+            out_dir:          PathBuf::from("src/foo"),
+            original_source:  String::new(),
+            parent_contents:  String::new(),
+            moved:            vec![MovedItem {
+                group:           "foo".into(),
                 leading_comment: "/// Doc comment\n".into(),
-                text: "pub struct Foo { bar: i32 }".into(),
-                vis_edits: vec![],
-                reexport: Some(ReExport {
-                    vis: "pub".into(),
-                    name: "Foo".into(),
-                    cfg_attrs: vec![],
+                text:            "pub struct Foo { bar: i32 }".into(),
+                vis_edits:       vec![],
+                reexport:        Some(ReExport {
+                    vis:       "pub".into(),
+                    name:      "Foo".into(),
+                    cfg_attrs: vec![]
                 }),
-                order: 0,
+                order:           0
             }],
-            files: vec![GroupFile {
-                stem: "foo".into(),
-                item_indices: vec![0],
+            files:            vec![GroupFile {
+                stem:         "foo".into(),
+                item_indices: vec![0]
             }],
-            macros_to_export: Vec::new(),
-            impl_facades: Vec::new(),
+            macros_to_export: Vec::new()
         };
         let child = render_child(&plan, &plan.files[0]);
         assert!(child.contains("#[allow(unused_imports)]"));

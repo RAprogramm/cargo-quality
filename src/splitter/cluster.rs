@@ -10,34 +10,46 @@ use crate::{
     splitter::{
         classify::ItemClass,
         graph::{DepGraph, DepKind, ItemId, ItemType},
-        render::unique_stem,
-    },
+        render::unique_stem
+    }
 };
 
 /// A group of items that will become a module file.
 #[derive(Debug, Default, Clone)]
 pub struct Group {
-    pub name: String,
-    pub items: Vec<GroupItem>,
-    pub estimated_lines: usize,
+    pub name:            String,
+    pub items:           Vec<GroupItem>,
+    pub estimated_lines: usize
 }
 
 #[derive(Debug, Clone)]
 pub struct GroupItem {
-    pub id: ItemId,
-    pub name: String,
-    pub item_type: ItemType,
+    pub id:         ItemId,
+    pub name:       String,
+    pub item_type:  ItemType,
     pub item_class: ItemClass,
-    pub span: (usize, usize),
-    pub line_count: usize,
+    pub span:       (usize, usize),
+    pub line_count: usize
 }
+
+type ClusterItem = (
+    ItemId,
+    String,
+    String,
+    ItemType,
+    (usize, usize),
+    usize,
+    ItemClass
+);
+
+type ClusterItemMap = HashMap<ItemId, ClusterItem>;
 
 impl Group {
     pub fn new(name: String) -> Self {
         Self {
             name,
             items: Vec::new(),
-            estimated_lines: 0,
+            estimated_lines: 0
         }
     }
 
@@ -69,24 +81,24 @@ pub enum Strategy {
     /// Call graph clustering (splitrs style).
     CallGraph,
     /// Hybrid: type-centric base + call graph for large impls.
-    Hybrid,
+    Hybrid
 }
 
 /// Configuration for clustering.
 #[derive(Debug, Clone)]
 pub struct ClusterConfig {
-    pub strategy: Strategy,
-    pub max_lines: usize,
-    pub max_impl_lines: usize,
+    pub strategy:       Strategy,
+    pub max_lines:      usize,
+    pub max_impl_lines: usize
 }
 
 impl ClusterConfig {
     /// Create a ClusterConfig from a SplitConfig.
     pub fn from_split_config(config: &crate::splitter::config::SplitConfig) -> Self {
         Self {
-            strategy: config.strategy(),
-            max_lines: config.max_lines,
-            max_impl_lines: config.max_impl_lines,
+            strategy:       config.strategy(),
+            max_lines:      config.max_lines,
+            max_impl_lines: config.max_impl_lines
         }
     }
 }
@@ -94,9 +106,9 @@ impl ClusterConfig {
 impl Default for ClusterConfig {
     fn default() -> Self {
         Self {
-            strategy: Strategy::Hybrid,
-            max_lines: constants::DEFAULT_MAX_LINES,
-            max_impl_lines: constants::DEFAULT_MAX_IMPL_LINES,
+            strategy:       Strategy::Hybrid,
+            max_lines:      constants::DEFAULT_MAX_LINES,
+            max_impl_lines: constants::DEFAULT_MAX_IMPL_LINES
         }
     }
 }
@@ -106,20 +118,20 @@ pub fn cluster_items(
     items: &[crate::splitter::classify::ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)], // (name, type, span, line_count)
     graph: &DepGraph,
-    config: &ClusterConfig,
+    config: &ClusterConfig
 ) -> Vec<Group> {
     match config.strategy {
         Strategy::OnePerFile => cluster_one_per_file(items, item_infos),
         Strategy::TypeCentric => cluster_type_centric(items, item_infos, graph),
         Strategy::CallGraph => cluster_call_graph(items, item_infos, graph, config),
-        Strategy::Hybrid => cluster_hybrid(items, item_infos, graph, config),
+        Strategy::Hybrid => cluster_hybrid(items, item_infos, graph, config)
     }
 }
 
 /// One item per file strategy.
 fn cluster_one_per_file(
     items: &[ItemClass],
-    item_infos: &[(String, ItemType, (usize, usize), usize)],
+    item_infos: &[(String, ItemType, (usize, usize), usize)]
 ) -> Vec<Group> {
     let mut groups = Vec::new();
     let mut reserved = BTreeSet::new();
@@ -129,12 +141,12 @@ fn cluster_one_per_file(
         if let ItemClass::Move(info) = class {
             let mut group = Group::new(unique_stem(&info.group, &mut reserved));
             group.add(GroupItem {
-                id: crate::splitter::graph::ItemId(idx),
-                name: name.clone(),
-                item_type: *item_type,
+                id:         crate::splitter::graph::ItemId(idx),
+                name:       name.clone(),
+                item_type:  *item_type,
                 item_class: class.clone(),
-                span: *span,
-                line_count: *line_count,
+                span:       *span,
+                line_count: *line_count
             });
             groups.push(group);
         }
@@ -150,24 +162,13 @@ fn cluster_call_graph(
     items: &[ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)],
     graph: &DepGraph,
-    config: &ClusterConfig,
+    config: &ClusterConfig
 ) -> Vec<Group> {
     let mut groups: HashMap<String, Group> = HashMap::new();
     let mut reserved = BTreeSet::new();
 
     // Build item lookup with original group names
-    let mut item_map: HashMap<
-        ItemId,
-        (
-            ItemId,
-            String,
-            String,
-            ItemType,
-            (usize, usize),
-            usize,
-            ItemClass,
-        ),
-    > = HashMap::new();
+    let mut item_map: ClusterItemMap = HashMap::new();
     for (idx, (class, info)) in items.iter().zip(item_infos.iter()).enumerate() {
         if let ItemClass::Move(move_info) = class {
             let id = crate::splitter::graph::ItemId(idx);
@@ -180,8 +181,8 @@ fn cluster_call_graph(
                     info.1,
                     info.2,
                     info.3,
-                    class.clone(),
-                ),
+                    class.clone()
+                )
             );
         }
     }
@@ -238,7 +239,7 @@ fn cluster_call_graph(
                     item_type,
                     item_class: class,
                     span,
-                    line_count,
+                    line_count
                 });
             }
         }
@@ -262,15 +263,7 @@ fn cluster_call_graph(
     }
 
     // Remaining items (not in any SCC or singleton SCCs) - assign by affinity
-    let mut remaining: Vec<(
-        ItemId,
-        String,
-        String,
-        ItemType,
-        (usize, usize),
-        usize,
-        ItemClass,
-    )> = item_map.into_values().collect();
+    let mut remaining: Vec<ClusterItem> = item_map.into_values().collect();
     remaining.sort_by_key(|(id, _, _, _, _, _, _)| *id);
 
     for (id, name, orig_group, item_type, span, line_count, class) in remaining {
@@ -283,7 +276,7 @@ fn cluster_call_graph(
             line_count,
             class,
             &mut groups,
-            graph,
+            graph
         );
     }
 
@@ -300,7 +293,7 @@ fn cluster_call_graph(
 fn cluster_type_centric(
     items: &[ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)],
-    graph: &DepGraph,
+    graph: &DepGraph
 ) -> Vec<Group> {
     let mut groups: HashMap<String, Group> = HashMap::new();
     let mut impl_items = Vec::new();
@@ -315,12 +308,12 @@ fn cluster_type_centric(
                         .entry(info.group.clone())
                         .or_insert_with(|| Group::new(info.group.clone()));
                     group.add(GroupItem {
-                        id: crate::splitter::graph::ItemId(idx),
-                        name: name.clone(),
-                        item_type: *item_type,
+                        id:         crate::splitter::graph::ItemId(idx),
+                        name:       name.clone(),
+                        item_type:  *item_type,
                         item_class: class.clone(),
-                        span: *span,
-                        line_count: *line_count,
+                        span:       *span,
+                        line_count: *line_count
                     });
                 }
                 ItemType::ImplInherent | ItemType::ImplTrait => {
@@ -331,7 +324,7 @@ fn cluster_type_centric(
                         *item_type,
                         *span,
                         *line_count,
-                        class.clone(),
+                        class.clone()
                     ));
                 }
                 _ => {
@@ -342,7 +335,7 @@ fn cluster_type_centric(
                         *item_type,
                         *span,
                         *line_count,
-                        class.clone(),
+                        class.clone()
                     ));
                 }
             }
@@ -357,7 +350,7 @@ fn cluster_type_centric(
                 item_type,
                 item_class: class,
                 span,
-                line_count,
+                line_count
             });
         } else {
             let group = groups
@@ -369,7 +362,7 @@ fn cluster_type_centric(
                 item_type,
                 item_class: class,
                 span,
-                line_count,
+                line_count
             });
         }
     }
@@ -383,7 +376,7 @@ fn cluster_type_centric(
             line_count,
             class,
             &mut groups,
-            graph,
+            graph
         );
     }
     groups.into_values().collect()
@@ -400,7 +393,7 @@ fn cluster_hybrid(
     items: &[ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)],
     graph: &DepGraph,
-    config: &ClusterConfig,
+    config: &ClusterConfig
 ) -> Vec<Group> {
     let groups = cluster_type_centric(items, item_infos, graph);
     let mut result = Vec::new();
@@ -430,7 +423,7 @@ fn assign_by_call_affinity(
     line_count: usize,
     class: ItemClass,
     groups: &mut HashMap<String, Group>,
-    graph: &DepGraph,
+    graph: &DepGraph
 ) {
     let id = crate::splitter::graph::ItemId(idx);
     let mut best_group = None;
@@ -443,7 +436,7 @@ fn assign_by_call_affinity(
                         DepKind::Call => 3,
                         DepKind::TypeUse => 2,
                         DepKind::FieldAccess => 1,
-                        DepKind::TraitImpl => 1,
+                        DepKind::TraitImpl => 1
                     };
                     if score > best_score {
                         best_score = score;
@@ -463,7 +456,7 @@ fn assign_by_call_affinity(
         item_type,
         item_class: class,
         span,
-        line_count,
+        line_count
     });
 }
 
@@ -548,19 +541,19 @@ mod tests {
     use super::*;
     use crate::splitter::{
         classify::{ItemClass, MoveInfo, ReExport},
-        graph::{DepGraph, DepKind, ItemId, ItemType},
+        graph::{DepGraph, DepKind, ItemId, ItemType}
     };
 
     fn make_class(name: &str) -> ItemClass {
         ItemClass::Move(MoveInfo {
-            group: name.to_string(),
-            reexport: Some(ReExport {
-                vis: "pub".into(),
-                name: name.into(),
-                cfg_attrs: vec![],
+            group:          name.to_string(),
+            reexport:       Some(ReExport {
+                vis:       "pub".into(),
+                name:      name.into(),
+                cfg_attrs: vec![]
             }),
-            vis_edits_abs: vec![],
-            path_edits_abs: vec![],
+            vis_edits_abs:  vec![],
+            path_edits_abs: vec![]
         })
     }
 
@@ -572,7 +565,7 @@ mod tests {
             item_type,
             item_class: make_class(name),
             span: (0, 10),
-            line_count,
+            line_count
         }
     }
 
@@ -707,7 +700,7 @@ mod tests {
                 ItemId(idx),
                 format!("helper{idx}"),
                 ItemType::Function,
-                (10, 20),
+                (10, 20)
             );
         }
         graph.add_node(ItemId(5), "Bar".to_string(), ItemType::Struct, (20, 30));
@@ -768,9 +761,9 @@ mod tests {
         let infos = vec![("Foo".to_string(), ItemType::Struct, (0, 10), 5)];
         let graph = DepGraph::new();
         let config = ClusterConfig {
-            strategy: Strategy::Hybrid,
-            max_lines: 100,
-            max_impl_lines: 100,
+            strategy:       Strategy::Hybrid,
+            max_lines:      100,
+            max_impl_lines: 100
         };
         let groups = cluster_items(&items, &infos, &graph, &config);
         assert_eq!(groups.len(), 1);
@@ -786,7 +779,7 @@ mod tests {
             ItemId(1),
             "helper".to_string(),
             ItemType::Function,
-            (10, 20),
+            (10, 20)
         );
         graph.add_edge(ItemId(1), ItemId(0), DepKind::Call);
         graph.add_edge(ItemId(0), ItemId(1), DepKind::TypeUse);
@@ -796,9 +789,9 @@ mod tests {
             ("helper".to_string(), ItemType::Function, (10, 20), 10),
         ];
         let config = ClusterConfig {
-            strategy: Strategy::Hybrid,
-            max_lines: 5,
-            max_impl_lines: 100,
+            strategy:       Strategy::Hybrid,
+            max_lines:      5,
+            max_impl_lines: 100
         };
         let groups = cluster_items(&items, &infos, &graph, &config);
         assert_eq!(groups.len(), 2);

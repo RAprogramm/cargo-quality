@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     constants,
     error::{InvalidConfigError, IoError, ParseError},
-    splitter::cluster::Strategy,
+    splitter::cluster::Strategy
 };
 
 /// Splitter configuration.
@@ -20,70 +20,71 @@ use crate::{
 #[serde(default)]
 pub struct SplitConfig {
     /// Maximum lines per module file.
-    pub max_lines: usize,
+    pub max_lines:            usize,
     /// Maximum lines per impl block before splitting.
-    pub max_impl_lines: usize,
+    pub max_impl_lines:       usize,
     /// Maximum lines per individual item before considering split.
-    pub max_item_lines: usize,
+    pub max_item_lines:       usize,
     /// Minimum items per module to avoid tiny single-item files.
     pub min_items_per_module: usize,
     /// Clustering strategy.
     #[serde(rename = "strategy")]
-    pub strategy_str: String,
+    pub strategy_str:         String,
     /// Use snake_case for module names.
-    pub snake_case: bool,
+    pub snake_case:           bool,
     /// Suffix for type modules.
-    pub type_suffix: String,
+    pub type_suffix:          String,
     /// Suffix for impl modules.
-    pub impl_suffix: String,
+    pub impl_suffix:          String,
     /// Module name template (e.g., "{type}_{kind}").
     pub module_name_template: String,
     /// Regex patterns of items to keep together in same module.
-    pub keep_together: Vec<String>,
+    pub keep_together:        Vec<String>,
     /// Regex patterns of items to exclude from splitting.
-    pub exclude_patterns: Vec<String>,
+    pub exclude_patterns:     Vec<String>,
     /// Preserve comments in output.
-    pub preserve_comments: bool,
+    pub preserve_comments:    bool,
     /// Format output with rustfmt.
-    pub format: bool,
+    pub format:               bool,
     /// Run cargo check after split (verify).
-    pub verify: bool,
+    pub verify:               bool,
     /// Dry run - don't write files.
-    pub dry_run: bool,
+    pub dry_run:              bool,
     /// Use pure code lines (excluding tests, docs, imports, blanks) for
     /// thresholds.
-    pub use_pure_lines: bool,
+    #[serde(alias = "pure_lines")]
+    pub use_pure_lines:       bool,
     /// Pure code counting configuration.
     #[serde(skip)]
-    pub pure_config: crate::pure_code::PureCodeConfig,
+    pub pure_config:          crate::pure_code::PureCodeConfig
 }
 
 impl Default for SplitConfig {
     fn default() -> Self {
         Self {
-            max_lines: constants::DEFAULT_MAX_LINES,
-            max_impl_lines: constants::DEFAULT_MAX_IMPL_LINES,
-            max_item_lines: constants::DEFAULT_MAX_ITEM_LINES,
+            max_lines:            constants::DEFAULT_MAX_LINES,
+            max_impl_lines:       constants::DEFAULT_MAX_IMPL_LINES,
+            max_item_lines:       constants::DEFAULT_MAX_ITEM_LINES,
             min_items_per_module: constants::DEFAULT_MIN_ITEMS_PER_MODULE,
-            strategy_str: constants::DEFAULT_STRATEGY.to_string(),
-            snake_case: constants::DEFAULT_SNAKE_CASE,
-            type_suffix: constants::DEFAULT_TYPE_SUFFIX.to_string(),
-            impl_suffix: constants::DEFAULT_IMPL_SUFFIX.to_string(),
+            strategy_str:         constants::DEFAULT_STRATEGY.to_string(),
+            snake_case:           constants::DEFAULT_SNAKE_CASE,
+            type_suffix:          constants::DEFAULT_TYPE_SUFFIX.to_string(),
+            impl_suffix:          constants::DEFAULT_IMPL_SUFFIX.to_string(),
             module_name_template: constants::DEFAULT_MODULE_NAME_TEMPLATE.to_string(),
-            keep_together: constants::DEFAULT_KEEP_TOGETHER
+            keep_together:        constants::DEFAULT_KEEP_TOGETHER
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
-            exclude_patterns: constants::DEFAULT_EXCLUDE_PATTERNS
+            exclude_patterns:     constants::DEFAULT_EXCLUDE_PATTERNS
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
-            preserve_comments: constants::DEFAULT_PRESERVE_COMMENTS,
-            format: constants::DEFAULT_FORMAT,
-            verify: constants::DEFAULT_VERIFY,
-            dry_run: constants::DEFAULT_DRY_RUN,
-            use_pure_lines: constants::DEFAULT_USE_PURE_LINES,
-            pure_config: crate::pure_code::PureCodeConfig::default(),
+            preserve_comments:    constants::DEFAULT_PRESERVE_COMMENTS,
+            format:               constants::DEFAULT_FORMAT,
+            verify:               constants::DEFAULT_VERIFY,
+            dry_run:              constants::DEFAULT_DRY_RUN,
+            use_pure_lines:       constants::DEFAULT_USE_PURE_LINES,
+            pure_config:          crate::pure_code::PureCodeConfig::default()
         }
     }
 }
@@ -110,7 +111,7 @@ impl SplitConfig {
             "type-centric" => Strategy::TypeCentric,
             "call-graph" => Strategy::CallGraph,
             "hybrid" => Strategy::Hybrid,
-            _ => Strategy::Hybrid,
+            _ => Strategy::Hybrid
         }
     }
 
@@ -140,7 +141,7 @@ impl SplitConfig {
         let config: Self = toml::from_str(&content).map_err(|error| {
             ParseError::from(syn::Error::new(
                 proc_macro2::Span::call_site(),
-                error.to_string(),
+                error.to_string()
             ))
         })?;
         if !matches!(
@@ -236,29 +237,29 @@ impl SplitConfig {
 #[derive(Debug, Default, Clone)]
 pub struct CliOverrides {
     /// Maximum lines per module file.
-    pub max_lines: Option<usize>,
+    pub max_lines:            Option<usize>,
     /// Maximum lines per impl block before splitting.
-    pub max_impl_lines: Option<usize>,
+    pub max_impl_lines:       Option<usize>,
     /// Maximum lines per individual item before considering split.
-    pub max_item_lines: Option<usize>,
+    pub max_item_lines:       Option<usize>,
     /// Minimum items per module to avoid tiny single-item files.
     pub min_items_per_module: Option<usize>,
     /// Clustering strategy name.
-    pub strategy: Option<String>,
+    pub strategy:             Option<String>,
     /// Whether snake_case module names are used.
-    pub snake_case: Option<bool>,
+    pub snake_case:           Option<bool>,
     /// Whether the split is verified with `cargo check`.
-    pub verify: Option<bool>,
+    pub verify:               Option<bool>,
     /// Whether the split only reports the planned changes.
-    pub dry_run: Option<bool>,
+    pub dry_run:              Option<bool>,
     /// Whether pure code lines are used for thresholds.
-    pub pure_lines: Option<bool>,
+    pub pure_lines:           Option<bool>,
     /// Module name template.
     pub module_name_template: Option<String>,
     /// Regex patterns of items to keep together.
-    pub keep_together: Option<Vec<String>>,
+    pub keep_together:        Option<Vec<String>>,
     /// Regex patterns of items to exclude from splitting.
-    pub exclude_patterns: Option<Vec<String>>,
+    pub exclude_patterns:     Option<Vec<String>>
 }
 
 impl CliOverrides {
@@ -316,7 +317,7 @@ impl CliOverrides {
         min_items_per_module: Option<usize>,
         module_name_template: Option<String>,
         keep_together: Option<Vec<String>>,
-        exclude_patterns: Option<Vec<String>>,
+        exclude_patterns: Option<Vec<String>>
     ) -> Self {
         Self {
             max_lines,
@@ -330,7 +331,7 @@ impl CliOverrides {
             pure_lines,
             module_name_template,
             keep_together,
-            exclude_patterns,
+            exclude_patterns
         }
     }
 }
@@ -405,6 +406,16 @@ mod tests {
     }
 
     #[test]
+    fn test_load_from_file_accepts_pure_lines_alias_and_dry_run() {
+        let mut file = NamedTempFile::new().unwrap();
+        writeln!(file, "pure_lines = true\ndry_run = true").unwrap();
+        file.flush().unwrap();
+        let config = SplitConfig::from_file(&file.path().to_path_buf()).unwrap();
+        assert!(config.use_pure_lines);
+        assert!(config.dry_run);
+    }
+
+    #[test]
     fn test_load_from_file_rejects_unknown_strategy() {
         let mut file = NamedTempFile::new().unwrap();
         writeln!(file, "strategy = \"bogus\"").unwrap();
@@ -428,7 +439,7 @@ mod tests {
             None,
             None,
             None,
-            None,
+            None
         );
         config.merge_cli(&cli);
         assert_eq!(config.max_lines, 2000);

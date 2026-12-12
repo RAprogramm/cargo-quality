@@ -94,7 +94,6 @@ use cargo_quality::{
 };
 use masterror::{AppError, AppResult};
 use serde_json::json;
-use tracing_subscriber;
 
 mod help;
 
@@ -152,48 +151,69 @@ fn main() -> AppResult<()> {
             path,
             max_lines,
             max_impl_lines,
+            max_item_lines,
+            min_items_per_module,
             strategy,
             snake_case,
             verify,
             dry_run,
             recursive,
             pure_lines,
+            module_name_template,
+            keep_together,
+            exclude_patterns,
             config
-        } => run_split(
+        } => run_split_with_options(
             &path,
             max_lines,
             max_impl_lines,
+            max_item_lines,
+            min_items_per_module,
             strategy,
             snake_case,
             verify,
             dry_run,
             recursive,
             pure_lines,
+            module_name_template,
+            keep_together,
+            exclude_patterns,
             config.as_deref()
         )?,
         Command::Watch {
             path,
             max_lines,
             max_impl_lines,
+            max_item_lines,
+            min_items_per_module,
             strategy,
             snake_case,
             verify,
             debounce_ms,
             no_recursive,
             config,
-            pure_lines
+            pure_lines,
+            module_name_template,
+            keep_together,
+            exclude_patterns
         } => {
-            let mut config = build_split_config(
+            let keep_together = (!keep_together.is_empty()).then_some(keep_together);
+            let exclude_patterns = (!exclude_patterns.is_empty()).then_some(exclude_patterns);
+            let config = build_split_config(
                 max_lines,
                 max_impl_lines,
+                max_item_lines,
+                min_items_per_module,
                 strategy,
                 snake_case,
                 verify,
+                None,
+                pure_lines,
+                module_name_template,
+                keep_together,
+                exclude_patterns,
                 config.as_deref()
             )?;
-            if let Some(pl) = pure_lines {
-                config.use_pure_lines = pl;
-            }
             let watch_config = WatchConfig {
                 debounce_ms,
                 recursive: !no_recursive
@@ -866,9 +886,16 @@ fn run_diff(
 fn build_split_config(
     max_lines: Option<usize>,
     max_impl_lines: Option<usize>,
+    max_item_lines: Option<usize>,
+    min_items_per_module: Option<usize>,
     strategy: Option<String>,
     snake_case: Option<bool>,
     verify: Option<bool>,
+    dry_run: Option<bool>,
+    pure_lines: Option<bool>,
+    module_name_template: Option<String>,
+    keep_together: Option<Vec<String>>,
+    exclude_patterns: Option<Vec<String>>,
     config_path: Option<&str>
 ) -> Result<SplitConfig, AppError> {
     let mut config = if let Some(config_path) = config_path {
@@ -879,16 +906,16 @@ fn build_split_config(
     let overrides = CliOverrides {
         max_lines,
         max_impl_lines,
-        max_item_lines: None,
-        min_items_per_module: None,
+        max_item_lines,
+        min_items_per_module,
         strategy,
         snake_case,
         verify,
-        dry_run: None,
-        pure_lines: None,
-        module_name_template: None,
-        keep_together: None,
-        exclude_patterns: None
+        dry_run,
+        pure_lines,
+        module_name_template,
+        keep_together,
+        exclude_patterns
     };
     config.merge_cli(&overrides);
     Ok(config)
@@ -901,6 +928,7 @@ fn build_split_config(
 /// - Apply CLI overrides
 /// - Dry runs report scanned files, oversized candidates, and planned modules
 /// - Recursive and single-file splits share the same preview thresholds
+#[cfg(test)]
 fn run_split(
     path: &str,
     max_lines: Option<usize>,
@@ -913,34 +941,59 @@ fn run_split(
     pure_lines: Option<bool>,
     config_path: Option<&str>
 ) -> AppResult<()> {
-    let _ = build_split_config(
+    run_split_with_options(
+        path,
         max_lines,
         max_impl_lines,
-        strategy.clone(),
-        snake_case,
-        verify,
-        config_path
-    )?;
-    let mut config = if let Some(config_path) = config_path {
-        SplitConfig::from_file(&Path::new(config_path).to_path_buf())?
-    } else {
-        SplitConfig::default()
-    };
-    let overrides = CliOverrides {
-        max_lines,
-        max_impl_lines,
-        max_item_lines: None,
-        min_items_per_module: None,
+        None,
+        None,
         strategy,
         snake_case,
         verify,
-        dry_run: dry_run_flag.then_some(true),
+        dry_run_flag,
+        recursive,
         pure_lines,
-        module_name_template: None,
-        keep_together: None,
-        exclude_patterns: None
-    };
-    config.merge_cli(&overrides);
+        None,
+        Vec::new(),
+        Vec::new(),
+        config_path
+    )
+}
+
+fn run_split_with_options(
+    path: &str,
+    max_lines: Option<usize>,
+    max_impl_lines: Option<usize>,
+    max_item_lines: Option<usize>,
+    min_items_per_module: Option<usize>,
+    strategy: Option<String>,
+    snake_case: Option<bool>,
+    verify: Option<bool>,
+    dry_run_flag: bool,
+    recursive: bool,
+    pure_lines: Option<bool>,
+    module_name_template: Option<String>,
+    keep_together: Vec<String>,
+    exclude_patterns: Vec<String>,
+    config_path: Option<&str>
+) -> AppResult<()> {
+    let keep_together = (!keep_together.is_empty()).then_some(keep_together);
+    let exclude_patterns = (!exclude_patterns.is_empty()).then_some(exclude_patterns);
+    let config = build_split_config(
+        max_lines,
+        max_impl_lines,
+        max_item_lines,
+        min_items_per_module,
+        strategy,
+        snake_case,
+        verify,
+        dry_run_flag.then_some(true),
+        pure_lines,
+        module_name_template,
+        keep_together,
+        exclude_patterns,
+        config_path
+    )?;
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     let path_buf = Path::new(path);
@@ -953,7 +1006,7 @@ fn run_split(
             .to_string()
         ));
     }
-    if dry_run_flag {
+    if config.dry_run {
         writeln!(out, "Dry run: no files will be written").map_err(IoError::from)?;
         if recursive {
             let report = preview_recursive(path_buf, &config)?;
@@ -1889,6 +1942,32 @@ mod tests {
             combined.push_str(&fs::read_to_string(entry.path()).unwrap());
         }
         assert!(combined.contains("pub struct Alpha;"));
+    }
+
+    #[test]
+    fn run_split_honors_dry_run_from_config_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let source = "pub struct Alpha;\npub struct Beta;\n";
+        let file = write_file(temp_dir.path(), "large.rs", source);
+        let config = write_config(
+            temp_dir.path(),
+            "max_lines = 1\ndry_run = true\nformat = false\nverify = false\n"
+        );
+        run_split(
+            file.to_str().unwrap(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            Some(config.to_str().unwrap())
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), source);
+        assert!(!temp_dir.path().join("large").exists());
     }
 
     #[test]

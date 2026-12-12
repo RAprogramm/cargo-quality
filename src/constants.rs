@@ -67,7 +67,7 @@ pub const DEFAULT_MAX_ITEM_LINES: usize = 300;
 pub const DEFAULT_MIN_ITEMS_PER_MODULE: usize = 2;
 
 /// Default module name template.
-pub const DEFAULT_MODULE_NAME_TEMPLATE: &str = "{type}_{kind}";
+pub const DEFAULT_MODULE_NAME_TEMPLATE: &str = "{group}";
 
 /// Default keep-together patterns (regex).
 pub const DEFAULT_KEEP_TOGETHER: &[&str] = &[];

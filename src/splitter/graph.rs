@@ -9,7 +9,7 @@ use masterror::AppError;
 use syn::{
     Item, Type,
     spanned::Spanned,
-    visit::{self, Visit},
+    visit::{self, Visit}
 };
 
 /// Unique identifier for a top-level item.
@@ -19,10 +19,10 @@ pub struct ItemId(pub usize);
 /// Node in the dependency graph.
 #[derive(Debug, Clone)]
 pub struct ItemNode {
-    pub id: ItemId,
-    pub name: String,
+    pub id:        ItemId,
+    pub name:      String,
     pub item_type: ItemType,
-    pub span: (usize, usize),
+    pub span:      (usize, usize)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,15 +36,15 @@ pub enum ItemType {
     Static,
     Function,
     ImplInherent,
-    ImplTrait,
+    ImplTrait
 }
 
 /// Edge in the dependency graph.
 #[derive(Debug, Clone)]
 pub struct DepEdge {
     pub from: ItemId,
-    pub to: ItemId,
-    pub kind: DepKind,
+    pub to:   ItemId,
+    pub kind: DepKind
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,15 +52,15 @@ pub enum DepKind {
     Call,
     TypeUse,
     FieldAccess,
-    TraitImpl,
+    TraitImpl
 }
 
 /// Complete dependency graph.
 #[derive(Debug, Default)]
 pub struct DepGraph {
-    pub nodes: HashMap<ItemId, ItemNode>,
-    pub edges: Vec<DepEdge>,
-    pub name_to_id: HashMap<String, ItemId>,
+    pub nodes:      HashMap<ItemId, ItemNode>,
+    pub edges:      Vec<DepEdge>,
+    pub name_to_id: HashMap<String, ItemId>
 }
 
 impl DepGraph {
@@ -73,7 +73,7 @@ impl DepGraph {
         id: ItemId,
         name: String,
         item_type: ItemType,
-        span: (usize, usize),
+        span: (usize, usize)
     ) {
         self.name_to_id.insert(name.clone(), id);
         self.nodes.insert(
@@ -82,13 +82,17 @@ impl DepGraph {
                 id,
                 name,
                 item_type,
-                span,
-            },
+                span
+            }
         );
     }
 
     pub fn add_edge(&mut self, from: ItemId, to: ItemId, kind: DepKind) {
-        self.edges.push(DepEdge { from, to, kind });
+        self.edges.push(DepEdge {
+            from,
+            to,
+            kind
+        });
     }
 
     pub fn get_id(&self, name: &str) -> Option<ItemId> {
@@ -119,7 +123,7 @@ impl DepGraph {
             lowlink: &mut HashMap<ItemId, usize>,
             on_stack: &mut HashSet<ItemId>,
             stack: &mut Vec<ItemId>,
-            sccs: &mut Vec<Vec<ItemId>>,
+            sccs: &mut Vec<Vec<ItemId>>
         ) {
             indices.insert(v, *index);
             lowlink.insert(v, *index);
@@ -137,8 +141,7 @@ impl DepGraph {
             }
             if lowlink[&v] == indices[&v] {
                 let mut scc = Vec::new();
-                loop {
-                    let w = stack.pop().unwrap();
+                while let Some(w) = stack.pop() {
                     on_stack.remove(&w);
                     scc.push(w);
                     if w == v {
@@ -158,7 +161,7 @@ impl DepGraph {
                     &mut lowlink,
                     &mut on_stack,
                     &mut stack,
-                    &mut sccs,
+                    &mut sccs
                 );
             }
         }
@@ -184,7 +187,7 @@ pub fn build_graph(items: &[Item]) -> Result<DepGraph, AppError> {
         let from_id = ItemId(idx);
         let mut visitor = GraphVisitor {
             graph: &mut graph,
-            from_id,
+            from_id
         };
         visitor.visit_item(item);
     }
@@ -219,7 +222,7 @@ fn item_info(item: &Item) -> (String, ItemType) {
                 let self_name = type_base_ident(&it.self_ty).unwrap_or_else(|| "impl".to_string());
                 (
                     format!("impl_{}_for_{}", trait_name, self_name),
-                    ItemType::ImplTrait,
+                    ItemType::ImplTrait
                 )
             }
         }
@@ -230,7 +233,7 @@ fn item_info(item: &Item) -> (String, ItemType) {
                 ("unknown".to_string(), ItemType::Function)
             }
         }
-        _ => ("unknown".to_string(), ItemType::Function),
+        _ => ("unknown".to_string(), ItemType::Function)
     }
 }
 
@@ -243,12 +246,12 @@ pub fn type_base_ident(ty: &Type) -> Option<String> {
         Type::Slice(s) => type_base_ident(&s.elem),
         Type::Array(a) => type_base_ident(&a.elem),
         Type::Ptr(p) => type_base_ident(&p.elem),
-        _ => None,
+        _ => None
     }
 }
 
 pub fn trait_name(
-    bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::token::Plus>,
+    bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::token::Plus>
 ) -> String {
     for bound in bounds {
         if let syn::TypeParamBound::Trait(trait_bound) = bound {
@@ -261,8 +264,8 @@ pub fn trait_name(
 }
 
 struct GraphVisitor<'a> {
-    graph: &'a mut DepGraph,
-    from_id: ItemId,
+    graph:   &'a mut DepGraph,
+    from_id: ItemId
 }
 
 impl<'ast> Visit<'ast> for GraphVisitor<'_> {

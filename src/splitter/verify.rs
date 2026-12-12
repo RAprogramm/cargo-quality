@@ -5,9 +5,10 @@
 //! check`.
 
 use std::{
-    fs::{create_dir_all, read_to_string, remove_dir, remove_file, write},
+    fs::{OpenOptions, create_dir_all, read_to_string, remove_dir, remove_file, write},
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::Command
 };
 
 use masterror::AppError;
@@ -18,12 +19,12 @@ use crate::splitter::{plan::SplitPlan, render::child_path};
 /// A split that has been written to disk and can be rolled back.
 #[derive(Debug)]
 pub struct Applied {
-    pub source_path: PathBuf,
+    pub source_path:   PathBuf,
     pub parent_backup: String,
     pub created_files: Vec<PathBuf>,
-    pub created_dir: Option<PathBuf>,
+    pub created_dir:   Option<PathBuf>,
     /// Files that make up the split, for reporting.
-    pub files: Vec<PathBuf>,
+    pub files:         Vec<PathBuf>
 }
 
 impl Applied {
@@ -77,17 +78,38 @@ fn preflight_checks(config: &crate::splitter::config::SplitConfig) -> Result<(),
 
 /// Check if a command-line tool is available in PATH.
 fn check_tool_available(tool: &str) -> Result<(), AppError> {
-    let output = Command::new("which")
-        .arg(tool)
+    let status = Command::new(tool)
+        .arg("--version")
         .output()
-        .map_err(|e| AppError::internal(format!("failed to check for {}: {}", tool, e)))?;
-    if !output.status.success() {
+        .map_err(|error| {
+            AppError::validation(format!("required tool '{tool}' not found in PATH: {error}"))
+        })?;
+    if !status.status.success() {
         return Err(AppError::validation(format!(
-            "required tool '{}' not found in PATH",
-            tool
+            "required tool '{tool}' is not available"
         )));
     }
     Ok(())
+}
+
+/// Remove files and an empty directory created by a failed split.
+fn cleanup_created_files(created_files: &[PathBuf], created_dir: Option<&PathBuf>) -> Vec<String> {
+    let mut errors = Vec::new();
+    for file in created_files {
+        if !file.exists() {
+            continue;
+        }
+        if let Err(error) = remove_file(file) {
+            errors.push(format!("removing {}: {error}", file.display()));
+        }
+    }
+    if let Some(dir) = created_dir
+        && dir.exists()
+        && let Err(error) = remove_dir(dir)
+    {
+        errors.push(format!("removing {}: {error}", dir.display()));
+    }
+    errors
 }
 
 /// Write the plan to disk. Performs a conflict check first and never overwrites
@@ -98,11 +120,12 @@ fn check_tool_available(tool: &str) -> Result<(), AppError> {
 /// - Pre-flight checks: disk space, tool availability
 /// - Conflict check: a generated child file must not already exist.
 /// - Create output directory if needed (record whether we created it).
+/// - Remove partially written children if any write fails.
 /// - Format files if enabled
 #[instrument(skip(plan, config), fields(source = %plan.source_path.display(), modules = plan.files.len()))]
 pub fn write_plan(
     plan: &SplitPlan,
-    config: &crate::splitter::config::SplitConfig,
+    config: &crate::splitter::config::SplitConfig
 ) -> Result<Applied, AppError> {
     debug!("Pre-flight checks");
     preflight_checks(config)?;
@@ -117,12 +140,19 @@ pub fn write_plan(
             )));
         }
     }
-    let parent_backup = read_to_string(&plan.source_path).map_err(|e| {
-        AppError::internal(format!("reading {}: {}", plan.source_path.display(), e))
+    let current_source = read_to_string(&plan.source_path).map_err(|error| {
+        AppError::internal(format!("reading {}: {}", plan.source_path.display(), error))
     })?;
+    if current_source != plan.original_source {
+        return Err(AppError::validation(format!(
+            "source {} changed after the split plan was created",
+            plan.source_path.display()
+        )));
+    }
+    let parent_backup = current_source;
     let created_dir = if !plan.out_dir.exists() {
-        create_dir_all(&plan.out_dir).map_err(|e| {
-            AppError::internal(format!("creating {}: {}", plan.out_dir.display(), e))
+        create_dir_all(&plan.out_dir).map_err(|error| {
+            AppError::internal(format!("creating {}: {}", plan.out_dir.display(), error))
         })?;
         Some(plan.out_dir.clone())
     } else {
@@ -133,14 +163,40 @@ pub fn write_plan(
     for file in &plan.files {
         let path = child_path(plan, &file.stem);
         let contents = render_child(plan, file);
-        write(&path, contents)
-            .map_err(|e| AppError::internal(format!("writing {}: {}", path.display(), e)))?;
+        let mut child = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(child) => child,
+            Err(error) => {
+                let cleanup_errors = cleanup_created_files(&created_files, created_dir.as_ref());
+                let mut message = format!("writing {}: {}", path.display(), error);
+                if !cleanup_errors.is_empty() {
+                    message.push_str(&format!("; cleanup: {}", cleanup_errors.join("; ")));
+                }
+                return Err(AppError::internal(message));
+            }
+        };
         created_files.push(path.clone());
+        if let Err(error) = child.write_all(contents.as_bytes()) {
+            let cleanup_errors = cleanup_created_files(&created_files, created_dir.as_ref());
+            let mut message = format!("writing {}: {}", path.display(), error);
+            if !cleanup_errors.is_empty() {
+                message.push_str(&format!("; cleanup: {}", cleanup_errors.join("; ")));
+            }
+            return Err(AppError::internal(message));
+        }
         all_files.push(path);
     }
-    write(&plan.source_path, &plan.parent_contents).map_err(|e| {
-        AppError::internal(format!("writing {}: {}", plan.source_path.display(), e))
-    })?;
+    if let Err(error) = write(&plan.source_path, &plan.parent_contents) {
+        let restore_error = write(&plan.source_path, &parent_backup).err();
+        let cleanup_errors = cleanup_created_files(&created_files, created_dir.as_ref());
+        let mut message = format!("writing {}: {}", plan.source_path.display(), error);
+        if let Some(restore_error) = restore_error {
+            message.push_str(&format!("; restoring parent: {restore_error}"));
+        }
+        if !cleanup_errors.is_empty() {
+            message.push_str(&format!("; cleanup: {}", cleanup_errors.join("; ")));
+        }
+        return Err(AppError::internal(message));
+    }
     all_files.push(plan.source_path.clone());
     if config.format {
         format_files(&all_files);
@@ -150,7 +206,7 @@ pub fn write_plan(
         parent_backup,
         created_files,
         created_dir,
-        files: all_files,
+        files: all_files
     })
 }
 
@@ -170,24 +226,28 @@ pub fn cargo_check(manifest_dir: &Path, all_targets: bool) -> CheckResult {
     cmd.env("RUSTFLAGS", "--cap-lints=warn");
     match cmd.output() {
         Ok(out) => CheckResult {
-            ok: out.status.success(),
-            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+            ok:     out.status.success(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string()
         },
         Err(e) => CheckResult {
-            ok: false,
-            stderr: format!("failed to run cargo check: {e}"),
-        },
+            ok:     false,
+            stderr: format!("failed to run cargo check: {e}")
+        }
     }
 }
 
 /// Result of a `cargo check` run.
 #[derive(Debug)]
 pub struct CheckResult {
-    pub ok: bool,
-    pub stderr: String,
+    pub ok:     bool,
+    pub stderr: String
 }
 
 /// Walk upward from `start` to find the directory containing `Cargo.toml`.
+///
+/// A relative `start` collapses to the empty path once the walk passes the
+/// current directory; the empty path is reported as `"."` so callers can use
+/// the result as a process working directory.
 pub fn find_manifest_dir(start: &Path) -> Option<PathBuf> {
     let mut dir = if start.is_dir() {
         Some(start.to_path_buf())
@@ -195,8 +255,13 @@ pub fn find_manifest_dir(start: &Path) -> Option<PathBuf> {
         start.parent().map(|p| p.to_path_buf())
     };
     while let Some(d) = dir {
-        if d.join("Cargo.toml").is_file() {
-            return Some(d);
+        let candidate = if d.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            d.as_path()
+        };
+        if candidate.join("Cargo.toml").is_file() {
+            return Some(candidate.to_path_buf());
         }
         dir = d.parent().map(|p| p.to_path_buf());
     }
@@ -212,7 +277,7 @@ pub fn find_manifest_dir(start: &Path) -> Option<PathBuf> {
 #[instrument(skip(plan, config), fields(source = %plan.source_path.display(), modules = plan.files.len()))]
 pub fn apply_and_verify(
     plan: &SplitPlan,
-    config: &crate::splitter::config::SplitConfig,
+    config: &crate::splitter::config::SplitConfig
 ) -> Result<Applied, AppError> {
     info!("Writing split plan to disk");
     let applied = write_plan(plan, config)?;
@@ -294,12 +359,16 @@ pub fn error_excerpt(stderr: &str) -> String {
 }
 
 /// Best-effort `rustfmt` on the given files; ignores all failures.
+///
+/// `--skip-children` keeps rustfmt from following `mod` declarations: without
+/// it, formatting a parent module rewrites every sibling module on disk, and a
+/// later split of one of those files then fails its staleness check.
 pub fn format_files(files: &[PathBuf]) {
     if files.is_empty() {
         return;
     }
     let mut cmd = Command::new("rustfmt");
-    cmd.arg("--edition").arg("2024");
+    cmd.arg("--skip-children").arg("--edition").arg("2024");
     for f in files {
         cmd.arg(f);
     }
@@ -310,7 +379,7 @@ pub fn format_files(files: &[PathBuf]) {
 mod tests {
     use std::{
         fs::{create_dir_all, metadata, read_to_string, set_permissions, write},
-        path::{Path, PathBuf},
+        path::{Path, PathBuf}
     };
 
     use tempfile::TempDir;
@@ -318,7 +387,7 @@ mod tests {
     use super::*;
     use crate::splitter::{
         config::SplitConfig,
-        plan::{GroupFile, Layout, SplitPlan, build_plan},
+        plan::{GroupFile, Layout, SplitPlan, build_plan}
     };
 
     /// Configuration that never formats and never runs a compiler check.
@@ -333,17 +402,17 @@ mod tests {
     /// Build a plan that writes a single child file with the given stem.
     fn manual_plan(source_path: &Path, out_dir: &Path, stem: &str) -> SplitPlan {
         SplitPlan {
-            source_path: source_path.to_path_buf(),
-            layout: Layout::Adjacent,
-            out_dir: out_dir.to_path_buf(),
-            parent_contents: "// rewritten\n".to_string(),
-            moved: Vec::new(),
-            files: vec![GroupFile {
-                stem: stem.to_string(),
-                item_indices: Vec::new(),
+            source_path:      source_path.to_path_buf(),
+            layout:           Layout::Adjacent,
+            out_dir:          out_dir.to_path_buf(),
+            original_source:  read_to_string(source_path).unwrap_or_default(),
+            parent_contents:  "// rewritten\n".to_string(),
+            moved:            Vec::new(),
+            files:            vec![GroupFile {
+                stem:         stem.to_string(),
+                item_indices: Vec::new()
             }],
-            macros_to_export: Vec::new(),
-            impl_facades: Vec::new(),
+            macros_to_export: Vec::new()
         }
     }
 
@@ -373,7 +442,7 @@ mod tests {
     #[test]
     fn test_find_manifest_dir() {
         let manifest = find_manifest_dir(Path::new(
-            "/home/ra/Projects/open-source/cargo-quality/src/splitter/verify.rs",
+            "/home/ra/Projects/open-source/cargo-quality/src/splitter/verify.rs"
         ));
         assert!(manifest.is_some());
         assert!(manifest.unwrap().join("Cargo.toml").exists());
@@ -440,6 +509,22 @@ mod tests {
     }
 
     #[test]
+    fn test_write_plan_rejects_source_changed_after_planning() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("sample.rs");
+        let original = "pub struct Foo;\n";
+        write(&source, original).unwrap();
+        let config = offline_config();
+        let plan = build_plan(&source, original, &config).unwrap();
+        let changed = "pub struct Foo { value: i32 }\n";
+        write(&source, changed).unwrap();
+        let error = write_plan(&plan, &config).unwrap_err();
+        assert!(error.to_string().contains("changed after the split plan"));
+        assert_eq!(read_to_string(&source).unwrap(), changed);
+        assert!(!dir.path().join("sample").exists());
+    }
+
+    #[test]
     fn test_write_plan_fails_when_output_directory_cannot_be_created() {
         let dir = TempDir::new().unwrap();
         let blocker = dir.path().join("blocker");
@@ -476,6 +561,7 @@ mod tests {
         let plan = manual_plan(&source, &out_dir, "nested/child");
         let error = write_plan(&plan, &offline_config()).unwrap_err();
         assert!(error.to_string().contains("writing"));
+        assert!(!out_dir.exists());
     }
 
     #[test]
@@ -492,6 +578,8 @@ mod tests {
         let plan = manual_plan(&source, &out_dir, "child");
         let error = write_plan(&plan, &offline_config()).unwrap_err();
         assert!(error.to_string().contains("writing"));
+        assert!(!out_dir.join("child.rs").exists());
+        assert!(!out_dir.exists());
     }
 
     #[test]
@@ -500,11 +588,11 @@ mod tests {
         let target = dir.path().join("target");
         create_dir_all(&target).unwrap();
         let applied = Applied {
-            source_path: target,
+            source_path:   target,
             parent_backup: "backup".to_string(),
             created_files: Vec::new(),
-            created_dir: None,
-            files: Vec::new(),
+            created_dir:   None,
+            files:         Vec::new()
         };
         let error = applied.rollback().unwrap_err();
         assert!(error.to_string().contains("rollback: restoring"));
@@ -518,11 +606,11 @@ mod tests {
         let child_dir = dir.path().join("child_dir");
         create_dir_all(&child_dir).unwrap();
         let applied = Applied {
-            source_path: source,
+            source_path:   source,
             parent_backup: "original".to_string(),
             created_files: vec![child_dir],
-            created_dir: None,
-            files: Vec::new(),
+            created_dir:   None,
+            files:         Vec::new()
         };
         let error = applied.rollback().unwrap_err();
         assert!(error.to_string().contains("rollback: removing"));
@@ -537,11 +625,11 @@ mod tests {
         create_dir_all(&out_dir).unwrap();
         write(out_dir.join("leftover.txt"), "x").unwrap();
         let applied = Applied {
-            source_path: source,
+            source_path:   source,
             parent_backup: "original".to_string(),
             created_files: Vec::new(),
-            created_dir: Some(out_dir.clone()),
-            files: Vec::new(),
+            created_dir:   Some(out_dir.clone()),
+            files:         Vec::new()
         };
         let error = applied.rollback().unwrap_err();
         assert!(error.to_string().contains("rollback: removing"));
@@ -553,11 +641,11 @@ mod tests {
         let source = dir.path().join("sample.rs");
         write(&source, "changed").unwrap();
         let applied = Applied {
-            source_path: source,
+            source_path:   source,
             parent_backup: "original".to_string(),
             created_files: vec![dir.path().join("missing.rs")],
-            created_dir: None,
-            files: Vec::new(),
+            created_dir:   None,
+            files:         Vec::new()
         };
         applied.rollback().unwrap();
         assert_eq!(
@@ -588,7 +676,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write(
             dir.path().join("Cargo.toml"),
-            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n"
         )
         .unwrap();
         let from_dir = find_manifest_dir(dir.path()).unwrap();
@@ -602,6 +690,14 @@ mod tests {
     #[test]
     fn test_find_manifest_dir_returns_none_without_manifest() {
         assert!(find_manifest_dir(Path::new("/")).is_none());
+    }
+
+    #[test]
+    fn test_find_manifest_dir_reports_current_dir_for_relative_paths() {
+        let manifest = find_manifest_dir(Path::new("src/splitter/verify.rs"))
+            .expect("the crate root holds Cargo.toml");
+        assert_eq!(manifest, Path::new("."));
+        assert!(!manifest.as_os_str().is_empty());
     }
 
     #[test]
@@ -646,13 +742,13 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write(
             dir.path().join("Cargo.toml"),
-            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
         )
         .unwrap();
         create_dir_all(dir.path().join("src")).unwrap();
         write(
             dir.path().join("src/lib.rs"),
-            "pub fn helper() -> i32 { 42 }\n",
+            "pub fn helper() -> i32 { 42 }\n"
         )
         .unwrap();
         let source = dir.path().join("sample.rs");
@@ -671,11 +767,70 @@ mod tests {
     }
 
     #[test]
+    fn test_apply_and_verify_keeps_impl_blocks_compilable() {
+        let dir = TempDir::new().unwrap();
+        write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+        )
+        .unwrap();
+        create_dir_all(dir.path().join("src")).unwrap();
+        write(dir.path().join("src/lib.rs"), "pub mod sample;\n").unwrap();
+        let source = dir.path().join("src/sample.rs");
+        let src = r#"
+pub trait Greet {
+    fn greet(&self) -> String;
+}
+
+pub struct Foo {
+    value: i32,
+}
+
+impl Greet for Foo {
+    fn greet(&self) -> String {
+        self.value.to_string()
+    }
+}
+
+impl Foo {
+    pub fn new(value: i32) -> Self {
+        Self { value }
+    }
+}
+"#;
+        write(&source, src).unwrap();
+        let config = SplitConfig {
+            max_lines: 1,
+            format: false,
+            verify: true,
+            ..Default::default()
+        };
+        let plan = build_plan(&source, src, &config).unwrap();
+        apply_and_verify(&plan, &config).unwrap();
+    }
+
+    #[test]
     fn test_format_files_ignores_empty_and_missing_inputs() {
         let dir = TempDir::new().unwrap();
         let missing: PathBuf = dir.path().join("missing.rs");
         format_files(&[]);
         format_files(&[missing]);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn test_format_files_leaves_declared_child_modules_alone() {
+        let dir = TempDir::new().unwrap();
+        let parent = dir.path().join("parent.rs");
+        write(
+            &parent,
+            "mod child;\n\npub struct Parent {\n  pub n: i32,\n}\n"
+        )
+        .unwrap();
+        let child = dir.path().join("child.rs");
+        let child_src = "pub struct Child {\n      pub n: i32,\n}\n";
+        write(&child, child_src).unwrap();
+        format_files(&[parent]);
+        assert_eq!(read_to_string(&child).unwrap(), child_src);
     }
 }
