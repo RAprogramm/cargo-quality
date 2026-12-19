@@ -29,12 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Integrate split and lines commands into CLI with pure lines threshold ([c53d4e3](https://github.com/RAprogramm/cargo-quality/commit/c53d4e37616d48e3f3cd2c36cca9479e04d72dcc))
 - Add file splitter with pure code counter and test distribution ([f2633b3](https://github.com/RAprogramm/cargo-quality/commit/f2633b325bed3a8fa9344a571646dd825b07d9e1))
 
+### CI/CD
+
+- Replace deprecated test-results action with codecov-action report_type ([52b027c](https://github.com/RAprogramm/cargo-quality/commit/52b027c01f73326021505313d6570ff8b90b85d8))
+- Use valid config_file input for yamllint action ([f77a0b1](https://github.com/RAprogramm/cargo-quality/commit/f77a0b109e5a32fb9b1647cd7a11cb89db5b80f9))
+
 ### Changed
 
 - Centralize config defaults in constants module ([507fabd](https://github.com/RAprogramm/cargo-quality/commit/507fabd001ceae28a0a46d5d74925ed38105f946))
 
 ### Documentation
 
+- Update changelog [skip ci] ([92122f7](https://github.com/RAprogramm/cargo-quality/commit/92122f713064223d8b0bf67173cf8b043cd00e56))
 - Update changelog [skip ci] ([f7096f2](https://github.com/RAprogramm/cargo-quality/commit/f7096f21bc62a66b55c9d64858aaf3eab4984315))
 
 ### Fixed
@@ -47,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Miscellaneous
 
+- Bump version to 0.7.0 ([37035c0](https://github.com/RAprogramm/cargo-quality/commit/37035c0a3ad96709ed20fc500378a9b0b877d9b4))
 - Fixed by itself ([be5f2bb](https://github.com/RAprogramm/cargo-quality/commit/be5f2bbe1dda15b35e03746db8f420845640e7eb))
 - Up deps ([7aee4d9](https://github.com/RAprogramm/cargo-quality/commit/7aee4d9ee79f543c3b6ef54fdd3be4c6a08dcc36))
 - Add release automation script ([4b715fa](https://github.com/RAprogramm/cargo-quality/commit/4b715fab9ff54981d1939d5bbdd21088952904d8))
