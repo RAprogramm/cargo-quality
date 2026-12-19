@@ -12,6 +12,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **splitter**: Add regex item filters and fix split correctness ([aab232d](https://github.com/RAprogramm/cargo-quality/commit/aab232d759be25101c37d0807482dbaca78fdbc0))
+- **splitter**: Complete implementation with watch mode and parallel processing ([c79de24](https://github.com/RAprogramm/cargo-quality/commit/c79de24a3d8eb9fd0f8dda80571ce4bbfdd913b7))
+- **splitter**: Implement impl facade splitting - extract methods from impl blocks to child modules ([a4912f9](https://github.com/RAprogramm/cargo-quality/commit/a4912f99d5d589f433c9c3d4c896272d08742778))
+- **splitter**: Enhance SplitConfig with new fields ([0e7d573](https://github.com/RAprogramm/cargo-quality/commit/0e7d573aefb7bca088a6d03fbf731a093c727be3))
+- **splitter**: Add incremental split API ([703bf75](https://github.com/RAprogramm/cargo-quality/commit/703bf7577cca9f2b80b8f41175372a32cacb8cc8))
+- **splitter**: Improve error context for cargo check failures ([cec674e](https://github.com/RAprogramm/cargo-quality/commit/cec674e6e6c66e70e0a8a191aba7404c11506e88))
+- **splitter**: Add diff_plan for idempotent dry-run with diff output ([583ed4f](https://github.com/RAprogramm/cargo-quality/commit/583ed4f12e4ee5d99cb2d3df4c694325af804ed8))
+- **splitter**: Add pre-flight checks before write_plan ([5a07749](https://github.com/RAprogramm/cargo-quality/commit/5a07749996fb2ef2bc0ce0dd76fae654c47f52c3))
+- **splitter**: Improve path fixup for type positions and generics ([6e74538](https://github.com/RAprogramm/cargo-quality/commit/6e74538a5f69672019e78f0d48922529df37fcac))
+- **splitter**: Add macro export detection for moved items ([e3dff47](https://github.com/RAprogramm/cargo-quality/commit/e3dff47c333513ed872a50e694d703459b539fd6))
+- **splitter**: Implement proper CallGraph clustering strategy using SCCs ([c2dbd38](https://github.com/RAprogramm/cargo-quality/commit/c2dbd38bcff3aea021f1029c74efe243eff3d5ae))
+- Add package metadata constants from Cargo.toml ([2ff4017](https://github.com/RAprogramm/cargo-quality/commit/2ff4017e71bd029e3419b59752c6118d9a2f091d))
+- Integrate split and lines commands into CLI with pure lines threshold ([c53d4e3](https://github.com/RAprogramm/cargo-quality/commit/c53d4e37616d48e3f3cd2c36cca9479e04d72dcc))
+- Add file splitter with pure code counter and test distribution ([f2633b3](https://github.com/RAprogramm/cargo-quality/commit/f2633b325bed3a8fa9344a571646dd825b07d9e1))
+
+### Changed
+
+- Centralize config defaults in constants module ([507fabd](https://github.com/RAprogramm/cargo-quality/commit/507fabd001ceae28a0a46d5d74925ed38105f946))
+
+### Documentation
+
+- Update changelog [skip ci] ([f7096f2](https://github.com/RAprogramm/cargo-quality/commit/f7096f21bc62a66b55c9d64858aaf3eab4984315))
+
+### Fixed
+
+- Resolve split command directory handling and empty line issues ([542cb60](https://github.com/RAprogramm/cargo-quality/commit/542cb6037a6edb988e32f1317362fb668dd673b8))
+- Remove homepage field from the `Cargo.toml` ([afbb257](https://github.com/RAprogramm/cargo-quality/commit/afbb257bfe0db9eb4f8b0e50a7a6f2a5ad0b7354))
+- Remove empty line in run_lines function (line 922) ([8e22401](https://github.com/RAprogramm/cargo-quality/commit/8e224010350b148c1389284f87ed14598d9adc59))
+- Remove empty line in run_lines function (line 922) ([3dc5c6a](https://github.com/RAprogramm/cargo-quality/commit/3dc5c6a688104088e21c52506607ba386c304fab))
+- Resolve all code quality issues and clippy warnings ([88f9e2c](https://github.com/RAprogramm/cargo-quality/commit/88f9e2cdf86514e697a2078ed1ca9cac1288bee4))
+
+### Miscellaneous
+
+- Fixed by itself ([be5f2bb](https://github.com/RAprogramm/cargo-quality/commit/be5f2bbe1dda15b35e03746db8f420845640e7eb))
+- Up deps ([7aee4d9](https://github.com/RAprogramm/cargo-quality/commit/7aee4d9ee79f543c3b6ef54fdd3be4c6a08dcc36))
+- Add release automation script ([4b715fa](https://github.com/RAprogramm/cargo-quality/commit/4b715fab9ff54981d1939d5bbdd21088952904d8))
+- Up deps ([e165ebd](https://github.com/RAprogramm/cargo-quality/commit/e165ebdaf52caa5aa3037146744f3881c068c961))
+- Update dependencies and fix rust-version ([2314716](https://github.com/RAprogramm/cargo-quality/commit/23147169732a8114555cef128712d8ce8261a59f))
+- Ignore .opencode directory ([6c96b23](https://github.com/RAprogramm/cargo-quality/commit/6c96b234821ee128412aa4fee1b20fad6781fa7a))
+- Up deps ([bd3074d](https://github.com/RAprogramm/cargo-quality/commit/bd3074dcfb6273ced3568e3f5cbb777d61f1bb00))
+
+### Testing
+
+- Use manifest dir instead of hardcoded path in find_manifest_dir test ([037a429](https://github.com/RAprogramm/cargo-quality/commit/037a42988d4de38d0cff4d7ec16536dbae1d578f))
+- **splitter**: Add comprehensive tests for edge cases ([e2fc1e4](https://github.com/RAprogramm/cargo-quality/commit/e2fc1e42465cf160fae2d7df8197049736ac8a8d))
+
+### Deps
+
+- Bump the rust-dependencies group with 2 updates ([#123](https://github.com/RAprogramm/cargo-quality/issues/123)) ([fd9e14d](https://github.com/RAprogramm/cargo-quality/commit/fd9e14d97689f0a7b9a1fc9dbfdd45ee1820ef89))
+- Bump the rust-dependencies group with 2 updates ([#122](https://github.com/RAprogramm/cargo-quality/issues/122)) ([f428214](https://github.com/RAprogramm/cargo-quality/commit/f428214067b820f545ab7d5a95183ad3d07f1378))
+- Bump syn from 3.0.9 to 3.0.10 in the rust-dependencies group ([#121](https://github.com/RAprogramm/cargo-quality/issues/121)) ([fad7b97](https://github.com/RAprogramm/cargo-quality/commit/fad7b973ccbbadfe8b4b44c130e1d7c957fc4032))
+- Bump the rust-dependencies group with 2 updates ([#120](https://github.com/RAprogramm/cargo-quality/issues/120)) ([b916dcf](https://github.com/RAprogramm/cargo-quality/commit/b916dcf8efa41e0d4e706bdd452bcb14a8b4bf59))
+- Bump the rust-dependencies group across 1 directory with 4 updates ([#119](https://github.com/RAprogramm/cargo-quality/issues/119)) ([41a3661](https://github.com/RAprogramm/cargo-quality/commit/41a36612d70de7c0071db8a079065dffe767937d))
+- Bump the rust-dependencies group with 2 updates ([#117](https://github.com/RAprogramm/cargo-quality/issues/117)) ([4e00695](https://github.com/RAprogramm/cargo-quality/commit/4e00695f794f67277625ba1222e221d6d29ebc47))
+- Bump masterror in the rust-dependencies group ([#116](https://github.com/RAprogramm/cargo-quality/issues/116)) ([098156c](https://github.com/RAprogramm/cargo-quality/commit/098156c38680354cd3debbc105bb598f6e201cb7))
+- Bump owo-colors from 4.3.0 to 4.4.0 in the rust-dependencies group ([#115](https://github.com/RAprogramm/cargo-quality/issues/115)) ([911c203](https://github.com/RAprogramm/cargo-quality/commit/911c203cc2ca0108901c8755a95f1b2984e5a508))
+
+## [0.6.0] - 2026-08-25
+
 ### CI/CD
 
 - Bump the github-actions group across 1 directory with 3 updates ([#61](https://github.com/RAprogramm/cargo-quality/issues/61)) ([1c5543c](https://github.com/RAprogramm/cargo-quality/commit/1c5543c666ca1170fd7ad6c92ed9f51c6e1fbf91))
@@ -201,7 +262,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bump the rust-dependencies group with 7 updates ([#26](https://github.com/RAprogramm/cargo-quality/issues/26)) ([0523797](https://github.com/RAprogramm/cargo-quality/commit/0523797e9ae1100d2eaa2ea42734ed7861cce35b))
 
-[Unreleased]: https://github.com/RAprogramm/cargo-quality/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/RAprogramm/cargo-quality/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/RAprogramm/cargo-quality/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/RAprogramm/cargo-quality/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/RAprogramm/cargo-quality/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/RAprogramm/cargo-quality/compare/v0.3.0...v0.4.0
