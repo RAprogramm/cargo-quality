@@ -538,8 +538,10 @@ mod pathfix {
             visit::visit_path(self, p);
         }
 
+        /// # Notes
+        ///
+        /// - Visit bounds which may contain self:: or super:: paths
         fn visit_type_param(&mut self, tp: &'ast syn::TypeParam) {
-            // Visit bounds which may contain self:: or super:: paths
             visit::visit_type_param(self, tp);
         }
 

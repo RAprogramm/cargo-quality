@@ -49,6 +49,12 @@ pub struct SplitImplResult {
 }
 
 /// Extract methods from an impl block and create a facade.
+///
+/// # Notes
+///
+/// - Process each item in the impl block
+/// - Keep associated types, constants as-is in facade
+/// - Generate the facade impl block
 pub fn split_impl_block(
     impl_block: &ItemImpl,
     src: &str,
@@ -57,7 +63,6 @@ pub fn split_impl_block(
     let span = impl_block.span().byte_range();
     let (start, end) = (span.start, span.end);
     let original_source = &src[start..end];
-
     let self_type = type_to_string(&impl_block.self_ty);
     let is_trait_impl = impl_block.trait_.is_some();
     let trait_name = if is_trait_impl {
@@ -68,11 +73,8 @@ pub fn split_impl_block(
     } else {
         None
     };
-
     let mut methods = Vec::new();
     let mut facade_items = Vec::new();
-
-    // Process each item in the impl block
     for item in &impl_block.items {
         if let ImplItem::Fn(method) = item {
             let extracted = extract_method(
@@ -86,14 +88,10 @@ pub fn split_impl_block(
             facade_items.push(generate_facade_item(&extracted));
             methods.push(extracted);
         } else {
-            // Keep associated types, constants as-is in facade
             facade_items.push(quote! { #item });
         }
     }
-
-    // Generate the facade impl block
     let facade_source = generate_facade_impl(impl_block, facade_items);
-
     SplitImplResult {
         facade_source,
         methods,
@@ -102,6 +100,12 @@ pub fn split_impl_block(
 }
 
 /// Extract a single method from an impl block.
+///
+/// # Notes
+///
+/// - Calculate pure line count
+/// - Generate the full method source for the child module Need to add the self
+///   type context
 fn extract_method(
     method: &ImplItemFn,
     self_type: &str,
@@ -113,19 +117,13 @@ fn extract_method(
     let span = method.span().byte_range();
     let (start, end) = (span.start, span.end);
     let full_source = &src[start..end];
-
-    // Calculate pure line count
     let pure_line_count = if config.use_pure_lines {
         crate::pure_code::count_pure_lines(full_source)
     } else {
         full_source.lines().count()
     };
-
-    // Generate the full method source for the child module
-    // Need to add the self type context
     let full_method_source =
         generate_standalone_method(method, self_type, is_trait_impl, trait_name.clone());
-
     ExtractedMethod {
         signature: method.sig.clone(),
         body: method.block.to_token_stream().to_string(),
@@ -140,6 +138,10 @@ fn extract_method(
 }
 
 /// Generate a standalone method that can live in a child module.
+///
+/// # Notes
+///
+/// - For trait impls, we need to keep the trait bounds
 fn generate_standalone_method(
     method: &ImplItemFn,
     self_type: &str,
@@ -149,41 +151,38 @@ fn generate_standalone_method(
     let sig = &method.sig;
     let attrs = &method.attrs;
     let block = &method.block;
-
-    // For trait impls, we need to keep the trait bounds
     let generics = &sig.generics;
-
     let method_tokens = quote! {
         #(#attrs)*
         #sig #generics #block
     };
-
     method_tokens.to_string()
 }
 
 /// Generate a facade item (signature + pub use) for the impl block.
+///
+/// # Notes
+///
+/// - Create the pub use statement
+/// - Actually, for trait impls, we need a different approach The method stays
+///   in the trait impl facade
+/// - For inherent impls, re-export from child module
 fn generate_facade_item(extracted: &ExtractedMethod) -> proc_macro2::TokenStream {
     let sig = &extracted.signature;
     let name = &extracted.name;
     let generics = &sig.generics;
-
-    // Create the pub use statement
     let use_stmt = if extracted.is_trait_impl {
         let trait_name = extracted.trait_name.as_ref().unwrap();
         quote! {
             pub use super::#name::#name as _;
-            // Actually, for trait impls, we need a different approach
-            // The method stays in the trait impl facade
             #sig #generics { unimplemented!() }
         }
     } else {
-        // For inherent impls, re-export from child module
         quote! {
             pub use super::#name::#name;
             #sig #generics { super::#name::#name() }
         }
     };
-
     use_stmt
 }
 
@@ -197,14 +196,12 @@ fn generate_facade_impl(
     let generics = &original.generics;
     let trait_ref = &original.trait_;
     let self_ty = &original.self_ty;
-
     let impl_tokens = quote! {
         #(#attrs)*
         #unsafety impl #generics #trait_ref #self_ty #generics {
             #(#facade_items)*
         }
     };
-
     impl_tokens.to_string()
 }
 
@@ -234,6 +231,12 @@ impl VisitMut for ImplBlockExtractor {
 }
 
 /// Pre-process a file to extract methods from impl blocks.
+///
+/// # Notes
+///
+/// - Add the facade impl block
+/// - The extracted methods will be handled separately as virtual items We don't
+///   add them to new_items here - they'll be processed as separate items
 pub fn preprocess_file_for_impl_splitting(
     file: &syn::File,
     src: &str,
@@ -244,26 +247,17 @@ pub fn preprocess_file_for_impl_splitting(
     };
     let mut file_clone = file.clone();
     extractor.visit_file_mut(&mut file_clone);
-
     let mut split_results = HashMap::new();
     let mut new_items = Vec::new();
-
     for (idx, item) in file.items.iter().enumerate() {
         if let Item::Impl(impl_block) = item {
             let result = split_impl_block(impl_block, src, config);
             split_results.insert(idx, result.clone());
-
-            // Add the facade impl block
             let facade_item: Item = syn::parse_str(&result.facade_source).unwrap();
             new_items.push(facade_item);
-
-            // The extracted methods will be handled separately as virtual items
-            // We don't add them to new_items here - they'll be processed as
-            // separate items
         } else {
             new_items.push(item.clone());
         }
     }
-
     (new_items, split_results)
 }

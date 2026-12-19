@@ -5,7 +5,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, absolute},
     sync::mpsc,
     time::{Duration, Instant}
 };
@@ -41,7 +41,7 @@ impl Default for WatchConfig {
 /// Normalize a path for stable event comparisons.
 fn normalized_path(path: &Path) -> PathBuf {
     path.canonicalize()
-        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+        .unwrap_or_else(|_| absolute(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
 /// Return whether a path is a Rust source file.
@@ -70,7 +70,6 @@ fn collect_event_paths(
     if !matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
         return BTreeSet::new();
     }
-
     let mut paths = BTreeSet::new();
     for event_path in &event.paths {
         if !is_rust_file(event_path) {
@@ -156,7 +155,6 @@ pub fn watch_and_split(
             path.display()
         )));
     }
-
     let target_is_file = path.is_file();
     if !target_is_file && !path.is_dir() {
         return Err(AppError::validation(format!(
@@ -164,7 +162,6 @@ pub fn watch_and_split(
             path.display()
         )));
     }
-
     let target = normalized_path(path);
     let watch_path = if target_is_file {
         target
@@ -174,7 +171,6 @@ pub fn watch_and_split(
     } else {
         target.clone()
     };
-
     let (tx, rx) = mpsc::channel::<Result<Event, notify::Error>>();
     let mut watcher = RecommendedWatcher::new(
         move |result: Result<Event, notify::Error>| {
@@ -185,7 +181,6 @@ pub fn watch_and_split(
             .with_compare_contents(true)
     )
     .map_err(notify_error_to_app)?;
-
     let mode = if watch_config.recursive {
         RecursiveMode::Recursive
     } else {
@@ -194,19 +189,16 @@ pub fn watch_and_split(
     watcher
         .watch(&watch_path, mode)
         .map_err(notify_error_to_app)?;
-
     info!(
         "Watching {} for changes (recursive: {})",
         target.display(),
         watch_config.recursive
     );
-
     let debounce = Duration::from_millis(watch_config.debounce_ms);
     let temporary_ignore_duration = debounce.saturating_mul(2).max(Duration::from_secs(1));
     let mut generated_paths = HashSet::new();
     let mut ignored_until = HashMap::new();
     let mut pending_paths = BTreeSet::new();
-
     loop {
         let message = if pending_paths.is_empty() {
             match rx.recv() {
@@ -230,7 +222,6 @@ pub fn watch_and_split(
                 Err(mpsc::RecvTimeoutError::Disconnected) => break
             }
         };
-
         let event = match message {
             Ok(event) => event,
             Err(error) => return Err(notify_error_to_app(error))
@@ -245,7 +236,6 @@ pub fn watch_and_split(
         );
         pending_paths.extend(relevant);
     }
-
     if !pending_paths.is_empty() {
         process_pending_paths(
             &pending_paths,

@@ -168,7 +168,6 @@ pub fn build_parent(
     test_spans: &[(usize, usize)]
 ) -> String {
     let mut changes = Vec::new();
-
     for &(s, e) in delete_ranges.iter() {
         let mut e2 = e;
         if e2 < src.len() && src[e2..].starts_with('\n') {
@@ -176,20 +175,16 @@ pub fn build_parent(
         }
         changes.push((s, e2, String::new()));
     }
-
     changes.sort_by(|a, b| b.0.cmp(&a.0));
-
     let mut body = src.to_string();
     for (s, e, replacement) in changes {
         if e <= body.len() && s <= e {
             body.replace_range(s..e, &replacement);
         }
     }
-
     let body = collapse_blank_lines(&body);
     let body = add_macro_export_attrs(&body, macros_to_export);
     let has_marker = body.contains(GENERATED_SUBMODULES_MARKER);
-
     let mut out = body.trim_end().to_string();
     out.push('\n');
     if !has_marker {
@@ -246,6 +241,11 @@ pub fn build_parent(
 
 /// Add #[macro_export] attribute to macro_rules! definitions that are used by
 /// moved items.
+///
+/// # Notes
+///
+/// - Check if this macro is in the export list
+/// - Add #[macro_export] before this line Check if there's already an attribute
 fn add_macro_export_attrs(src: &str, macros_to_export: &[String]) -> String {
     if macros_to_export.is_empty() {
         return src.to_string();
@@ -257,13 +257,10 @@ fn add_macro_export_attrs(src: &str, macros_to_export: &[String]) -> String {
         let line = lines[i];
         let trimmed = line.trim_start();
         if trimmed.starts_with("macro_rules!") {
-            // Check if this macro is in the export list
             for macro_name in macros_to_export {
                 if trimmed.starts_with(&format!("macro_rules! {macro_name} "))
                     || trimmed == format!("macro_rules! {macro_name}")
                 {
-                    // Add #[macro_export] before this line
-                    // Check if there's already an attribute
                     let mut has_attr = false;
                     if i > 0 {
                         let prev = lines[i - 1].trim();
@@ -392,14 +389,16 @@ pub fn unique_stem(stem: &str, reserved: &mut std::collections::BTreeSet<String>
 /// Generate a unified diff showing what changes would be made by the split
 /// plan. Returns a string containing the diff for the parent file and each
 /// child file.
+///
+/// # Notes
+///
+/// - Diff for parent file
+/// - Diff for each child file (new files)
 pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfig) -> String {
     use std::fs::read_to_string;
 
     use crate::splitter::render::render_child;
-
     let mut diff_output = String::new();
-
-    // Diff for parent file
     let original_parent = read_to_string(&plan.source_path).unwrap_or_default();
     let new_parent = &plan.parent_contents;
     diff_output.push_str(&unified_diff(
@@ -409,8 +408,6 @@ pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfi
         "split",
         new_parent
     ));
-
-    // Diff for each child file (new files)
     for file in &plan.files {
         let child_path = child_path(plan, &file.stem);
         let new_child = render_child(plan, file);
@@ -422,21 +419,21 @@ pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfi
             &new_child
         ));
     }
-
     diff_output
 }
 
 /// Generate a simple unified diff between two strings.
+///
+/// # Notes
+///
+/// - Simple line-by-line diff (not optimal but works for display)
 fn unified_diff(path: &str, old_label: &str, old: &str, new_label: &str, new: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     writeln!(out, "--- {}/{}", path, old_label).ok();
     writeln!(out, "+++ {}/{}", path, new_label).ok();
-
     let old_lines: Vec<&str> = old.lines().collect();
     let new_lines: Vec<&str> = new.lines().collect();
-
-    // Simple line-by-line diff (not optimal but works for display)
     let max_len = old_lines.len().max(new_lines.len());
     for i in 0..max_len {
         let old_line = old_lines.get(i);

@@ -303,18 +303,19 @@ pub fn apply_and_verify(
 }
 
 /// Annotate cargo error output with child module context.
+///
+/// # Notes
+///
+/// - Check if line contains a file path from our generated modules
 fn annotate_errors(stderr: &str, plan: &SplitPlan) -> String {
     let excerpt = error_excerpt(stderr);
     let mut annotated = String::new();
     let mut first = true;
-
     for line in excerpt.lines() {
         if !first {
             annotated.push('\n');
         }
         first = false;
-
-        // Check if line contains a file path from our generated modules
         let mut annotated_line = line.to_string();
         for file in &plan.files {
             let child_path = crate::splitter::render::child_path(plan, &file.stem);
@@ -326,7 +327,6 @@ fn annotate_errors(stderr: &str, plan: &SplitPlan) -> String {
         }
         annotated.push_str(&annotated_line);
     }
-
     annotated
 }
 

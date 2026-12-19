@@ -107,7 +107,6 @@ pub fn split_recursive(path: &Path, config: &SplitConfig) -> Result<Vec<Applied>
     info!("Starting recursive split in {}", path.display());
     let preview = preview_recursive(path, config)?;
     info!("Found {} files exceeding threshold", preview.files.len());
-
     let mut applied = Vec::with_capacity(preview.files.len());
     for candidate in preview.files {
         info!(
@@ -173,7 +172,10 @@ fn build_incremental_plan(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs::write, io::Write};
+    use std::{
+        fs::{metadata, set_permissions, write},
+        io::Write
+    };
 
     use tempfile::NamedTempFile;
 
@@ -214,17 +216,15 @@ pub fn helper() -> i32 {
     #[cfg(unix)]
     fn test_split_recursive_rolls_back_successful_files_after_failure() {
         use std::{fs::read_to_string, os::unix::fs::PermissionsExt};
-
         let temp = tempfile::TempDir::new().unwrap();
         let failing = temp.path().join("z_failing.rs");
         let successful = temp.path().join("a_successful.rs");
         let source = "pub struct Item;\npub struct Other;\n";
         write(&failing, source).unwrap();
         write(&successful, source).unwrap();
-        let mut permissions = std::fs::metadata(&failing).unwrap().permissions();
+        let mut permissions = metadata(&failing).unwrap().permissions();
         permissions.set_mode(0o444);
-        std::fs::set_permissions(&failing, permissions).unwrap();
-
+        set_permissions(&failing, permissions).unwrap();
         let config = SplitConfig {
             max_lines: 1,
             verify: false,

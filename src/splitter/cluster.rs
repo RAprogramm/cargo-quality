@@ -158,6 +158,18 @@ fn cluster_one_per_file(
 ///
 /// Groups items by SCCs in the call graph, then merges small SCCs
 /// by affinity to keep module count reasonable.
+///
+/// # Notes
+///
+/// - Build item lookup with original group names
+/// - Get SCCs from the graph
+/// - Filter SCCs to only include items we're clustering
+/// - Process each SCC as a potential module
+/// - Determine a meaningful name for this SCC: prefer the group name of a
+///   struct/enum/trait in the SCC, otherwise use the first item's group name
+/// - If no type found, use first item's original group
+/// - If group exceeds max_lines, split it
+/// - Remaining items (not in any SCC or singleton SCCs) - assign by affinity
 fn cluster_call_graph(
     items: &[ItemClass],
     item_infos: &[(String, ItemType, (usize, usize), usize)],
@@ -166,8 +178,6 @@ fn cluster_call_graph(
 ) -> Vec<Group> {
     let mut groups: HashMap<String, Group> = HashMap::new();
     let mut reserved = BTreeSet::new();
-
-    // Build item lookup with original group names
     let mut item_map: ClusterItemMap = HashMap::new();
     for (idx, (class, info)) in items.iter().zip(item_infos.iter()).enumerate() {
         if let ItemClass::Move(move_info) = class {
@@ -186,11 +196,7 @@ fn cluster_call_graph(
             );
         }
     }
-
-    // Get SCCs from the graph
     let sccs = graph.scc();
-
-    // Filter SCCs to only include items we're clustering
     let mut scc_groups: Vec<Vec<ItemId>> = Vec::new();
     for scc in sccs {
         let filtered: Vec<ItemId> = scc
@@ -201,12 +207,7 @@ fn cluster_call_graph(
             scc_groups.push(filtered);
         }
     }
-
-    // Process each SCC as a potential module
     for (scc_idx, scc) in scc_groups.into_iter().enumerate() {
-        // Determine a meaningful name for this SCC:
-        // prefer the group name of a struct/enum/trait in the SCC,
-        // otherwise use the first item's group name
         let mut scc_name = format!("callgraph_{}", scc_idx);
         for id in &scc {
             if let Some((_, _, orig_group, item_type, _, _, _)) = item_map.get(id) {
@@ -219,7 +220,6 @@ fn cluster_call_graph(
                 }
             }
         }
-        // If no type found, use first item's original group
         if scc_name == format!("callgraph_{}", scc_idx) {
             if let Some(first_id) = scc.first() {
                 if let Some((_, _, orig_group, _, _, _, _)) = item_map.get(first_id) {
@@ -227,7 +227,6 @@ fn cluster_call_graph(
                 }
             }
         }
-
         let mut group = Group::new(scc_name);
         for id in scc {
             if let Some((item_id, name, _, item_type, span, line_count, class)) =
@@ -243,7 +242,6 @@ fn cluster_call_graph(
                 });
             }
         }
-        // If group exceeds max_lines, split it
         if group.estimated_lines > config.max_lines {
             let split = split_by_lines(group, config.max_lines);
             for g in split {
@@ -261,11 +259,8 @@ fn cluster_call_graph(
             groups.insert(new_group.name.clone(), new_group);
         }
     }
-
-    // Remaining items (not in any SCC or singleton SCCs) - assign by affinity
     let mut remaining: Vec<ClusterItem> = item_map.into_values().collect();
     remaining.sort_by_key(|(id, _, _, _, _, _, _)| *id);
-
     for (id, name, orig_group, item_type, span, line_count, class) in remaining {
         assign_by_call_affinity(
             id.0,
@@ -279,7 +274,6 @@ fn cluster_call_graph(
             graph
         );
     }
-
     groups.into_values().collect()
 }
 

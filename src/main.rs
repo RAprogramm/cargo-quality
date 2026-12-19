@@ -97,12 +97,13 @@ use serde_json::json;
 
 mod help;
 
+/// # Notes
+///
+/// - Initialize tracing subscriber
 fn main() -> AppResult<()> {
-    // Initialize tracing subscriber
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-
     let args = QualityArgs::parse_args();
     match args.command {
         Command::Check {
@@ -1190,7 +1191,7 @@ fn run_lines(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{env::var, fs};
 
     use tempfile::TempDir;
 
@@ -1447,17 +1448,14 @@ mod tests {
         assert!(matches!(fish.0, Shell::Fish));
         assert_eq!(fish.2, "cargo.fish");
         assert!(fish.1.ends_with("fish/completions"));
-
         let bash = completion_config("bash").unwrap();
         assert!(matches!(bash.0, Shell::Bash));
         assert_eq!(bash.2, "cargo-quality");
         assert!(bash.1.ends_with("bash-completion/completions"));
-
         let zsh = completion_config("zsh").unwrap();
         assert!(matches!(zsh.0, Shell::Zsh));
         assert_eq!(zsh.2, "_cargo-quality");
         assert!(zsh.1.ends_with("zsh/site-functions"));
-
         assert!(completion_config("powershell").is_none());
         assert!(completion_config("").is_none());
     }
@@ -1465,7 +1463,7 @@ mod tests {
     #[test]
     fn detect_shell_reports_the_shell_basename() {
         let detected = detect_shell();
-        match std::env::var("SHELL") {
+        match var("SHELL") {
             Ok(shell) => {
                 let expected = Path::new(&shell)
                     .file_name()
@@ -1481,7 +1479,7 @@ mod tests {
     #[test]
     fn home_dir_reflects_the_home_variable() {
         let detected = home_dir();
-        match std::env::var("HOME") {
+        match var("HOME") {
             Ok(value) => assert_eq!(detected, value),
             Err(_) => assert_eq!(detected, "~")
         }
@@ -1491,7 +1489,7 @@ mod tests {
     #[test]
     fn xdg_config_home_prefers_the_explicit_variable() {
         let detected = xdg_config_home();
-        match std::env::var("XDG_CONFIG_HOME") {
+        match var("XDG_CONFIG_HOME") {
             Ok(value) => assert_eq!(detected, PathBuf::from(value)),
             Err(_) => assert!(detected.ends_with(".config"))
         }
@@ -1501,7 +1499,7 @@ mod tests {
     #[test]
     fn xdg_data_home_prefers_the_explicit_variable() {
         let detected = xdg_data_home();
-        match std::env::var("XDG_DATA_HOME") {
+        match var("XDG_DATA_HOME") {
             Ok(value) => assert_eq!(detected, PathBuf::from(value)),
             Err(_) => assert!(detected.ends_with(".local/share"))
         }
@@ -1548,7 +1546,6 @@ mod tests {
     #[test]
     fn generate_completions_supports_every_shell() {
         use clap::CommandFactory;
-
         let command = QualityArgs::command();
         let names: Vec<String> = command
             .get_subcommands()
@@ -1792,7 +1789,6 @@ mod tests {
     #[cfg(unix)]
     fn run_diff_skips_paths_that_are_not_utf8() {
         use std::os::unix::ffi::OsStringExt;
-
         let temp_dir = TempDir::new().unwrap();
         let name = std::ffi::OsString::from_vec(vec![b'i', b'n', b'v', 0x80, b'.', b'r', b's']);
         let file = temp_dir.path().join(name);
