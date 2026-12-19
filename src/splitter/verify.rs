@@ -441,11 +441,15 @@ mod tests {
 
     #[test]
     fn test_find_manifest_dir() {
-        let manifest = find_manifest_dir(Path::new(
-            "/home/ra/Projects/open-source/cargo-quality/src/splitter/verify.rs"
-        ));
-        assert!(manifest.is_some());
-        assert!(manifest.unwrap().join("Cargo.toml").exists());
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("splitter")
+            .join("verify.rs");
+        let manifest = find_manifest_dir(&source);
+        assert_eq!(
+            manifest,
+            Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf())
+        );
     }
 
     #[test]
