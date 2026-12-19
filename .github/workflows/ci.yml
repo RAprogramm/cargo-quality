@@ -124,7 +124,7 @@ jobs:
       - name: Check YAML syntax and style
         uses: ibiqlik/action-yamllint@v3
         with:
-          conf_file: .yamllint.yml
+          config_file: .yamllint.yml
 
   audit:
     name: Security Audit
