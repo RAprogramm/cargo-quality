@@ -183,10 +183,12 @@ jobs:
           flags: ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/test-results-action@v1
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
           files: target/nextest/ci/results.junit.xml
+          fail_ci_if_error: false
 
   doc:
     name: Documentation
