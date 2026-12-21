@@ -318,7 +318,7 @@ fn annotate_errors(stderr: &str, plan: &SplitPlan) -> String {
         first = false;
         let mut annotated_line = line.to_string();
         for file in &plan.files {
-            let child_path = crate::splitter::render::child_path(plan, &file.stem);
+            let child_path = child_path(plan, &file.stem);
             let path_str = child_path.to_string_lossy();
             if line.contains(&*path_str) {
                 annotated_line = format!("{}  (in generated module: {})", line, file.stem);

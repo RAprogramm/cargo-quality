@@ -396,8 +396,6 @@ pub fn unique_stem(stem: &str, reserved: &mut std::collections::BTreeSet<String>
 /// - Diff for each child file (new files)
 pub fn diff_plan(plan: &SplitPlan, _config: &crate::splitter::config::SplitConfig) -> String {
     use std::fs::read_to_string;
-
-    use crate::splitter::render::render_child;
     let mut diff_output = String::new();
     let original_parent = read_to_string(&plan.source_path).unwrap_or_default();
     let new_parent = &plan.parent_contents;
