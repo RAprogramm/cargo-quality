@@ -14,6 +14,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Replace shell scripts with rust release and setup commands ([1b75eb3](https://github.com/RAprogramm/cargo-quality/commit/1b75eb31626cd5bce34c85b9bf4ece241ccd70aa))
+- Add nushell shell completions support ([06655c2](https://github.com/RAprogramm/cargo-quality/commit/06655c2a5b71c6d031c14445c3709db1dd69ac7d))
+
+### CI/CD
+
+- Drop codecov flags and flag_management to fix unknown badge ([f6e6025](https://github.com/RAprogramm/cargo-quality/commit/f6e6025e13b145dfc507d3f832db80d38427d016))
+
+### Documentation
+
+- Update changelog [skip ci] ([411e97c](https://github.com/RAprogramm/cargo-quality/commit/411e97c5eb6743da4d60f43272384ff54b1b8804))
+
+### Fixed
+
+- Use imported helpers in splitter render and verify ([9eaad3f](https://github.com/RAprogramm/cargo-quality/commit/9eaad3fdb238cf4c7a1b1cac05a66b4540faf814))
+
+### Miscellaneous
+
+- Bump version to 0.8.0 ([769a169](https://github.com/RAprogramm/cargo-quality/commit/769a169b31c76995b57a98c420cfd833cd774c87))
+- Up deps ([9d0186e](https://github.com/RAprogramm/cargo-quality/commit/9d0186eaff23f4ff58b404211150d7a021e93c4d))
+
+## [0.7.0] - 2026-12-19
+
+### Added
+
 - **splitter**: Add regex item filters and fix split correctness ([aab232d](https://github.com/RAprogramm/cargo-quality/commit/aab232d759be25101c37d0807482dbaca78fdbc0))
 - **splitter**: Complete implementation with watch mode and parallel processing ([c79de24](https://github.com/RAprogramm/cargo-quality/commit/c79de24a3d8eb9fd0f8dda80571ce4bbfdd913b7))
 - **splitter**: Implement impl facade splitting - extract methods from impl blocks to child modules ([a4912f9](https://github.com/RAprogramm/cargo-quality/commit/a4912f99d5d589f433c9c3d4c896272d08742778))
@@ -269,7 +293,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bump the rust-dependencies group with 7 updates ([#26](https://github.com/RAprogramm/cargo-quality/issues/26)) ([0523797](https://github.com/RAprogramm/cargo-quality/commit/0523797e9ae1100d2eaa2ea42734ed7861cce35b))
 
-[Unreleased]: https://github.com/RAprogramm/cargo-quality/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/RAprogramm/cargo-quality/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/RAprogramm/cargo-quality/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/RAprogramm/cargo-quality/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/RAprogramm/cargo-quality/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/RAprogramm/cargo-quality/compare/v0.4.0...v0.4.1
