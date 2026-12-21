@@ -242,9 +242,16 @@ cargo qual setup
 cargo qual completions fish > ~/.config/fish/completions/cargo.fish
 cargo qual completions bash > ~/.local/share/bash-completion/completions/cargo-quality
 cargo qual completions zsh > ~/.local/share/zsh/site-functions/_cargo-quality
+cargo qual completions nushell > ~/.config/nushell/completions/cargo-qual.nu
 ```
 
 **Note:** Completions will be available in new shell sessions. To use immediately, restart your shell or source the completion file.
+
+**Nushell:** after generating the completion file, register it in your config (`nu -c '$env.config-path'`):
+
+```nu
+use ~/.config/nushell/completions/cargo-qual.nu
+```
 
 <div align="right"><a href="#table-of-contents">Back to top</a></div>
 

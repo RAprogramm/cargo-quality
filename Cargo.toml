@@ -16,6 +16,7 @@ rust-version = "1.100"
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
+clap_complete_nushell = "4.6"
 syn = { version = "3.0", features = [
   "full",
   "extra-traits",

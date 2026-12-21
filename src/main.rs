@@ -256,16 +256,17 @@ fn main() -> AppResult<()> {
 fn generate_completions(shell: Shell) {
     use clap::CommandFactory;
     use clap_complete::{Shell as CompShell, generate};
+    use clap_complete_nushell::Nushell as NushellGenerator;
     let mut cmd = QualityArgs::command();
     let bin_name = "cargo-qual";
-    let comp_shell = match shell {
-        Shell::Bash => CompShell::Bash,
-        Shell::Fish => CompShell::Fish,
-        Shell::Zsh => CompShell::Zsh,
-        Shell::PowerShell => CompShell::PowerShell,
-        Shell::Elvish => CompShell::Elvish
-    };
-    generate(comp_shell, &mut cmd, bin_name, &mut stdout());
+    match shell {
+        Shell::Bash => generate(CompShell::Bash, &mut cmd, bin_name, &mut stdout()),
+        Shell::Fish => generate(CompShell::Fish, &mut cmd, bin_name, &mut stdout()),
+        Shell::Zsh => generate(CompShell::Zsh, &mut cmd, bin_name, &mut stdout()),
+        Shell::PowerShell => generate(CompShell::PowerShell, &mut cmd, bin_name, &mut stdout()),
+        Shell::Elvish => generate(CompShell::Elvish, &mut cmd, bin_name, &mut stdout()),
+        Shell::Nushell => generate(NushellGenerator, &mut cmd, bin_name, &mut stdout())
+    }
 }
 
 /// Setup shell completions automatically.
@@ -284,7 +285,7 @@ fn setup_completions() -> AppResult<()> {
         write!(
             out,
             concat!(
-                "Supported shells: bash, fish, zsh\n\n",
+                "Supported shells: bash, fish, zsh, nushell\n\n",
                 "Manual installation:\n",
                 "  cargo qual completions <shell> > <completion-file>\n"
             )
@@ -294,22 +295,37 @@ fn setup_completions() -> AppResult<()> {
     };
     fs::create_dir_all(&comp_dir).map_err(IoError::from)?;
     let comp_file = comp_dir.join(file_name);
+    let is_nushell = matches!(shell, Shell::Nushell);
     if shell_name == "fish" {
         install_fish_completions(&comp_file)?;
     } else {
         install_generated_completions(shell, &comp_file)?;
     }
-    writeln!(
-        out,
-        concat!(
-            "✓ {shell_name} completions installed to: {comp_file}\n\n",
-            "Completions will be available in new {shell_name} sessions\n",
-            "Or run: source {comp_file}"
-        ),
-        shell_name = shell_name,
-        comp_file = comp_file.display()
-    )
-    .map_err(IoError::from)?;
+    if is_nushell {
+        writeln!(
+            out,
+            concat!(
+                "✓ nushell completions installed to: {comp_file}\n\n",
+                "Add this line to your nushell config (nu -c '$env.config-path'):\n",
+                "  use {comp_file}\n\n",
+                "Completions will be available after restarting nushell"
+            ),
+            comp_file = comp_file.display()
+        )
+        .map_err(IoError::from)?;
+    } else {
+        writeln!(
+            out,
+            concat!(
+                "✓ {shell_name} completions installed to: {comp_file}\n\n",
+                "Completions will be available in new {shell_name} sessions\n",
+                "Or run: source {comp_file}"
+            ),
+            shell_name = shell_name,
+            comp_file = comp_file.display()
+        )
+        .map_err(IoError::from)?;
+    }
     Ok(())
 }
 
@@ -395,6 +411,10 @@ fn completion_config(shell_name: &str) -> Option<(Shell, PathBuf, &'static str)>
         "zsh" => {
             let dir = xdg_data_home().join("zsh").join("site-functions");
             Some((Shell::Zsh, dir, "_cargo-quality"))
+        }
+        "nu" | "nushell" => {
+            let dir = xdg_config_home().join("nushell").join("completions");
+            Some((Shell::Nushell, dir, "cargo-qual.nu"))
         }
         _ => None
     }
@@ -483,14 +503,15 @@ __fish_seen_subcommand_from completions" \
 fn install_generated_completions(shell: Shell, comp_file: &std::path::Path) -> AppResult<()> {
     use clap::CommandFactory;
     use clap_complete::{Shell as CompShell, generate};
+    use clap_complete_nushell::Nushell as NushellGenerator;
     let mut cmd = QualityArgs::command();
-    let comp_shell = match shell {
-        Shell::Bash => CompShell::Bash,
-        Shell::Zsh => CompShell::Zsh,
-        _ => unreachable!()
-    };
     let mut file = fs::File::create(comp_file).map_err(IoError::from)?;
-    generate(comp_shell, &mut cmd, "cargo-qual", &mut file);
+    match shell {
+        Shell::Bash => generate(CompShell::Bash, &mut cmd, "cargo-qual", &mut file),
+        Shell::Zsh => generate(CompShell::Zsh, &mut cmd, "cargo-qual", &mut file),
+        Shell::Nushell => generate(NushellGenerator, &mut cmd, "cargo-qual", &mut file),
+        Shell::Fish | Shell::PowerShell | Shell::Elvish => unreachable!()
+    }
     Ok(())
 }
 
@@ -1443,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_config_supports_fish_bash_and_zsh() {
+    fn completion_config_supports_fish_bash_zsh_and_nushell() {
         let fish = completion_config("fish").unwrap();
         assert!(matches!(fish.0, Shell::Fish));
         assert_eq!(fish.2, "cargo.fish");
@@ -1456,6 +1477,14 @@ mod tests {
         assert!(matches!(zsh.0, Shell::Zsh));
         assert_eq!(zsh.2, "_cargo-quality");
         assert!(zsh.1.ends_with("zsh/site-functions"));
+        let nushell = completion_config("nu").unwrap();
+        assert!(matches!(nushell.0, Shell::Nushell));
+        assert_eq!(nushell.2, "cargo-qual.nu");
+        assert!(nushell.1.ends_with("nushell/completions"));
+        assert!(matches!(
+            completion_config("nushell").unwrap().0,
+            Shell::Nushell
+        ));
         assert!(completion_config("powershell").is_none());
         assert!(completion_config("").is_none());
     }
@@ -1527,6 +1556,18 @@ mod tests {
     }
 
     #[test]
+    fn install_generated_completions_writes_a_nushell_script() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("cargo-qual.nu");
+        install_generated_completions(Shell::Nushell, &comp_file).unwrap();
+        let content = fs::read_to_string(&comp_file).unwrap();
+        assert!(!content.is_empty());
+        assert!(content.contains("export extern cargo-qual"));
+        assert!(content.contains("export extern \"cargo-qual check\""));
+        assert!(content.contains("export use completions *"));
+    }
+
+    #[test]
     fn install_generated_completions_reports_a_missing_directory() {
         let temp_dir = TempDir::new().unwrap();
         let comp_file = temp_dir.path().join("missing").join("cargo-quality");
@@ -1559,7 +1600,8 @@ mod tests {
             Shell::Fish,
             Shell::Zsh,
             Shell::PowerShell,
-            Shell::Elvish
+            Shell::Elvish,
+            Shell::Nushell
         ] {
             generate_completions(shell);
         }

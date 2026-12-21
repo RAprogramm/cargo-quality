@@ -306,7 +306,8 @@ pub enum Shell {
     Fish,
     Zsh,
     PowerShell,
-    Elvish
+    Elvish,
+    Nushell
 }
 
 impl QualityArgs {

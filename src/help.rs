@@ -242,7 +242,7 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
         out,
         "    {} {}",
         "SHELLS:".fg::<Blue>().dimmed(),
-        "bash, fish, zsh, powershell, elvish".fg::<Magenta>()
+        "bash, fish, zsh, powershell, elvish, nushell".fg::<Magenta>()
     )?;
     writeln!(
         out,

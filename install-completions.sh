@@ -8,7 +8,7 @@ SHELL_NAME="${1:-}"
 
 if [ -z "$SHELL_NAME" ]; then
     echo "Usage: $0 <shell>"
-    echo "Supported shells: bash, fish, zsh, powershell, elvish"
+    echo "Supported shells: bash, fish, zsh, powershell, elvish, nushell"
     exit 1
 fi
 
@@ -56,9 +56,17 @@ case "$SHELL_NAME" in
         echo "  Add this to your rc.elv:"
         echo "    use cargo-qual"
         ;;
+    nu|nushell)
+        COMP_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nushell/completions"
+        mkdir -p "$COMP_DIR"
+        cargo qual completions nushell > "$COMP_DIR/cargo-qual.nu"
+        echo "✓ Nushell completions installed to: $COMP_DIR/cargo-qual.nu"
+        echo "  Add this line to your nushell config (nu -c '\$env.config-path'):"
+        echo "    use $COMP_DIR/cargo-qual.nu"
+        ;;
     *)
         echo "❌ Unsupported shell: $SHELL_NAME"
-        echo "Supported: bash, fish, zsh, powershell, elvish"
+        echo "Supported: bash, fish, zsh, powershell, elvish, nushell"
         exit 1
         ;;
 esac
