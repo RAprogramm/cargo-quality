@@ -243,6 +243,8 @@ cargo qual completions fish > ~/.config/fish/completions/cargo.fish
 cargo qual completions bash > ~/.local/share/bash-completion/completions/cargo-quality
 cargo qual completions zsh > ~/.local/share/zsh/site-functions/_cargo-quality
 cargo qual completions nushell > ~/.config/nushell/completions/cargo-qual.nu
+cargo qual completions elvish > ~/.config/elvish/lib/cargo-qual.elv
+cargo qual completions power-shell > "$PROFILE_DIR/cargo-qual.ps1"
 ```
 
 **Note:** Completions will be available in new shell sessions. To use immediately, restart your shell or source the completion file.
@@ -252,6 +254,10 @@ cargo qual completions nushell > ~/.config/nushell/completions/cargo-qual.nu
 ```nu
 use ~/.config/nushell/completions/cargo-qual.nu
 ```
+
+**Elvish:** add `source ~/.config/elvish/lib/cargo-qual.elv` to your `rc.elv`.
+
+**PowerShell:** dot-source the generated file in your `$PROFILE`: `. $PROFILE_DIR/cargo-qual.ps1`.
 
 <div align="right"><a href="#table-of-contents">Back to top</a></div>
 

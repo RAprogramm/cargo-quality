@@ -96,6 +96,7 @@ use masterror::{AppError, AppResult};
 use serde_json::json;
 
 mod help;
+mod release;
 
 /// # Notes
 ///
@@ -241,7 +242,12 @@ fn main() -> AppResult<()> {
             min_lines,
             &sort,
             &format
-        )?
+        )?,
+        Command::Release {
+            bump,
+            dry_run,
+            skip_checks
+        } => release::run_release(&bump, dry_run, skip_checks)?
     }
     Ok(())
 }
@@ -285,7 +291,7 @@ fn setup_completions() -> AppResult<()> {
         write!(
             out,
             concat!(
-                "Supported shells: bash, fish, zsh, nushell\n\n",
+                "Supported shells: bash, fish, zsh, nushell, elvish, powershell\n\n",
                 "Manual installation:\n",
                 "  cargo qual completions <shell> > <completion-file>\n"
             )
@@ -295,14 +301,14 @@ fn setup_completions() -> AppResult<()> {
     };
     fs::create_dir_all(&comp_dir).map_err(IoError::from)?;
     let comp_file = comp_dir.join(file_name);
-    let is_nushell = matches!(shell, Shell::Nushell);
+    let shell_kind = shell.clone();
     if shell_name == "fish" {
         install_fish_completions(&comp_file)?;
     } else {
         install_generated_completions(shell, &comp_file)?;
     }
-    if is_nushell {
-        writeln!(
+    match shell_kind {
+        Shell::Nushell => writeln!(
             out,
             concat!(
                 "✓ nushell completions installed to: {comp_file}\n\n",
@@ -311,10 +317,28 @@ fn setup_completions() -> AppResult<()> {
                 "Completions will be available after restarting nushell"
             ),
             comp_file = comp_file.display()
-        )
-        .map_err(IoError::from)?;
-    } else {
-        writeln!(
+        ),
+        Shell::Elvish => writeln!(
+            out,
+            concat!(
+                "✓ elvish completions installed to: {comp_file}\n\n",
+                "Add this line to your rc.elv:\n",
+                "  source {comp_file}\n\n",
+                "Completions will be available after restarting elvish"
+            ),
+            comp_file = comp_file.display()
+        ),
+        Shell::PowerShell => writeln!(
+            out,
+            concat!(
+                "✓ powershell completions installed to: {comp_file}\n\n",
+                "Add this line to your $PROFILE:\n",
+                "  . {comp_file}\n\n",
+                "Completions will be available after restarting powershell"
+            ),
+            comp_file = comp_file.display()
+        ),
+        _ => writeln!(
             out,
             concat!(
                 "✓ {shell_name} completions installed to: {comp_file}\n\n",
@@ -324,8 +348,8 @@ fn setup_completions() -> AppResult<()> {
             shell_name = shell_name,
             comp_file = comp_file.display()
         )
-        .map_err(IoError::from)?;
     }
+    .map_err(IoError::from)?;
     Ok(())
 }
 
@@ -416,7 +440,38 @@ fn completion_config(shell_name: &str) -> Option<(Shell, PathBuf, &'static str)>
             let dir = xdg_config_home().join("nushell").join("completions");
             Some((Shell::Nushell, dir, "cargo-qual.nu"))
         }
+        "elvish" => {
+            let dir = xdg_config_home().join("elvish").join("lib");
+            Some((Shell::Elvish, dir, "cargo-qual.elv"))
+        }
+        "pwsh" | "powershell" => {
+            powershell_profile_dir().map(|dir| (Shell::PowerShell, dir, "cargo-qual.ps1"))
+        }
         _ => None
+    }
+}
+
+/// Resolves the PowerShell profile directory via pwsh.
+///
+/// Returns None when pwsh is unavailable or fails.
+///
+/// # Returns
+///
+/// Directory containing the PowerShell profile, when resolvable
+fn powershell_profile_dir() -> Option<PathBuf> {
+    use std::process::Command;
+    let output = Command::new("pwsh")
+        .args(["-NoProfile", "-Command", "Split-Path $PROFILE"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if dir.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(dir))
     }
 }
 
@@ -510,7 +565,9 @@ fn install_generated_completions(shell: Shell, comp_file: &std::path::Path) -> A
         Shell::Bash => generate(CompShell::Bash, &mut cmd, "cargo-qual", &mut file),
         Shell::Zsh => generate(CompShell::Zsh, &mut cmd, "cargo-qual", &mut file),
         Shell::Nushell => generate(NushellGenerator, &mut cmd, "cargo-qual", &mut file),
-        Shell::Fish | Shell::PowerShell | Shell::Elvish => unreachable!()
+        Shell::PowerShell => generate(CompShell::PowerShell, &mut cmd, "cargo-qual", &mut file),
+        Shell::Elvish => generate(CompShell::Elvish, &mut cmd, "cargo-qual", &mut file),
+        Shell::Fish => unreachable!()
     }
     Ok(())
 }
@@ -1464,7 +1521,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_config_supports_fish_bash_zsh_and_nushell() {
+    fn completion_config_supports_fish_bash_zsh_nushell_and_elvish() {
         let fish = completion_config("fish").unwrap();
         assert!(matches!(fish.0, Shell::Fish));
         assert_eq!(fish.2, "cargo.fish");
@@ -1485,7 +1542,16 @@ mod tests {
             completion_config("nushell").unwrap().0,
             Shell::Nushell
         ));
-        assert!(completion_config("powershell").is_none());
+        let elvish = completion_config("elvish").unwrap();
+        assert!(matches!(elvish.0, Shell::Elvish));
+        assert_eq!(elvish.2, "cargo-qual.elv");
+        assert!(elvish.1.ends_with("elvish/lib"));
+        let pwsh_available = std::process::Command::new("pwsh")
+            .arg("--version")
+            .output()
+            .is_ok();
+        assert_eq!(completion_config("powershell").is_some(), pwsh_available);
+        assert_eq!(completion_config("pwsh").is_some(), pwsh_available);
         assert!(completion_config("").is_none());
     }
 
@@ -1565,6 +1631,26 @@ mod tests {
         assert!(content.contains("export extern cargo-qual"));
         assert!(content.contains("export extern \"cargo-qual check\""));
         assert!(content.contains("export use completions *"));
+    }
+
+    #[test]
+    fn install_generated_completions_writes_an_elvish_script() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("cargo-qual.elv");
+        install_generated_completions(Shell::Elvish, &comp_file).unwrap();
+        let content = fs::read_to_string(&comp_file).unwrap();
+        assert!(!content.is_empty());
+        assert!(content.contains("edit:completion:arg-completer"));
+    }
+
+    #[test]
+    fn install_generated_completions_writes_a_powershell_script() {
+        let temp_dir = TempDir::new().unwrap();
+        let comp_file = temp_dir.path().join("cargo-qual.ps1");
+        install_generated_completions(Shell::PowerShell, &comp_file).unwrap();
+        let content = fs::read_to_string(&comp_file).unwrap();
+        assert!(!content.is_empty());
+        assert!(content.contains("Register-ArgumentCompleter"));
     }
 
     #[test]

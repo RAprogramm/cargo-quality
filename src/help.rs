@@ -252,6 +252,30 @@ fn write_help(out: &mut impl Write) -> io::Result<()> {
             .fg::<Cyan>()
             .italic()
     )?;
+    writeln!(out, "\n  {}", "release".fg::<Green>().bold())?;
+    writeln!(
+        out,
+        "    {} Cut a release: local checks, version bump, commit and push",
+        "→".fg::<Blue>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "NOTE:".fg::<Blue>().dimmed(),
+        "CI then updates the changelog, tags, and publishes to crates.io".fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "USAGE:".fg::<Blue>().dimmed(),
+        "cargo qual release [patch|minor|major|X.Y.Z] [--dry-run] [--skip-checks]".fg::<Magenta>()
+    )?;
+    writeln!(
+        out,
+        "    {} {}",
+        "EXAMPLE:".fg::<Blue>().dimmed(),
+        "cargo qual release minor".fg::<Cyan>().italic()
+    )?;
     writeln!(
         out,
         "\n  {} {}",

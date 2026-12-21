@@ -235,19 +235,30 @@ pub trait Analyzer {
 
 ## Release Process
 
-Releases are automated via CI on tag push:
+A release is driven by a version bump on `main`; CI does the rest:
 
-1. Update version in `Cargo.toml`
-2. Commit: `chore(release): prepare v1.x.x`
-3. Create and push tag:
-   ```bash
-   git tag v1.x.x
-   git push origin v1.x.x
-   ```
-4. CI builds binaries for all platforms
-5. GitHub Release is created automatically
-6. Published to crates.io
-7. Changelog is updated
+```bash
+# Runs local quality gates, bumps Cargo.toml + Cargo.lock,
+# commits "chore: bump version to X.Y.Z", and pushes to main
+cargo qual release minor
+
+# Preview the plan without touching anything
+cargo qual release minor --dry-run
+
+# Skip local gates (CI runs the full suite anyway)
+cargo qual release minor --skip-checks
+```
+
+After the bump lands on `main`, CI automatically:
+
+1. Updates `CHANGELOG.md` (git-cliff)
+2. Creates the `vX.Y.Z` tag
+3. Builds binaries for all platforms
+4. Creates the GitHub Release with artifacts
+5. Publishes to crates.io
+
+Manual equivalent: update the version in `Cargo.toml`, commit
+`chore: bump version to X.Y.Z`, push to `main`.
 
 ### Versioning
 

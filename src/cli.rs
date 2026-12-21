@@ -295,6 +295,21 @@ pub enum Command {
         /// Output format: text, json
         #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String
+    },
+
+    /// Cut a release: local checks, version bump, commit and push
+    Release {
+        /// Version bump: patch, minor, major, or an explicit X.Y.Z
+        #[arg(default_value = "patch")]
+        bump: String,
+
+        /// Print the release plan without changing anything
+        #[arg(short, long)]
+        dry_run: bool,
+
+        /// Skip local quality gates (CI runs the full suite)
+        #[arg(long)]
+        skip_checks: bool
     }
 }
 
